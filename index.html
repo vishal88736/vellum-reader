@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Journals — Editorial Medical Reader</title>
+    <meta
+      name="description"
+      content="A calm, warm-paper editorial medical journal reader with Morning Report, curated specialty feeds, reading diary, and full Text & PDF modes."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500;1,6..72,600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="studio-stage">
+      <!-- Discreet desktop screen jumper outside the mobile canvas -->
+      <aside class="screen-rail" aria-label="Screen previews">
+        <div class="screen-rail-brand">
+          <span class="rail-dot"></span>
+          <span>Reader Preview</span>
+        </div>
+        <nav class="screen-rail-nav" id="screen-rail-nav">
+          <button type="button" data-jump="today" class="active">Today</button>
+          <button type="button" data-jump="morning">Morning Report</button>
+          <button type="button" data-jump="cardio">Cardio Feed</button>
+          <button type="button" data-jump="journals">Journals</button>
+          <button type="button" data-jump="reader-text">Reader · Text</button>
+          <button type="button" data-jump="reader-pdf">Reader · PDF</button>
+          <button type="button" data-jump="access">Library Access</button>
+          <button type="button" data-jump="reader-ai">AI Article</button>
+        </nav>
+      </aside>
+
+      <!-- Mobile application viewport -->
+      <main class="phone-shell" id="phone-shell" aria-label="Journal reader app">
+        <!-- Main scrollable view mount -->
+        <div class="view-container" id="view-container"></div>
+
+        <!-- Floating Liquid Glass Bottom Tab Bar -->
+        <nav class="glass-tabbar" id="glass-tabbar" aria-label="Primary navigation">
+          <button type="button" class="tab-item active" data-tab="read" aria-label="Read">
+            <span class="tab-icon" data-icon="book-open"></span>
+            <span class="tab-label">Read</span>
+          </button>
+          <button type="button" class="tab-item" data-tab="library" aria-label="Library">
+            <span class="tab-icon" data-icon="library"></span>
+            <span class="tab-label">Library</span>
+          </button>
+          <button type="button" class="tab-item" data-tab="diary" aria-label="Diary">
+            <span class="tab-icon" data-icon="calendar"></span>
+            <span class="tab-label">Diary</span>
+          </button>
+          <button type="button" class="tab-item" data-tab="notes" aria-label="Notes">
+            <span class="tab-icon" data-icon="quotes"></span>
+            <span class="tab-label">Notes</span>
+          </button>
+        </nav>
+
+        <!-- Reader Bottom Toolbar (shown only in reader views) -->
+        <div class="reader-toolbar hidden" id="reader-toolbar" role="toolbar" aria-label="Reading tools">
+          <div class="reader-progress-track" aria-hidden="true">
+            <div class="reader-progress-fill" id="reader-progress-fill"></div>
+          </div>
+          <div class="reader-toolbar-inner">
+            <button type="button" class="reader-tool-btn" data-tool="comments" aria-label="Comments">
+              <span data-icon="comment"></span>
+            </button>
+            <button type="button" class="reader-tool-btn" data-tool="toc" aria-label="Table of contents">
+              <span data-icon="toc"></span>
+            </button>
+            <button type="button" class="reader-tool-btn" data-tool="bookmark" id="reader-bookmark-btn" aria-label="Bookmark article">
+              <span data-icon="bookmark"></span>
+            </button>
+            <button type="button" class="reader-tool-btn reader-tool-aa" data-tool="typography" aria-label="Typography settings">
+              AA
+            </button>
+            <button type="button" class="reader-tool-btn" data-tool="notes" aria-label="Highlights and notes">
+              <span data-icon="quotes-outline"></span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Contextual popover / bottom sheet mount -->
+        <div class="sheet-backdrop hidden" id="sheet-backdrop"></div>
+        <div class="sheet-panel hidden" id="sheet-panel" role="dialog" aria-modal="true"></div>
+
+        <!-- Subtle toast feedback -->
+        <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+      </main>
+    </div>
+
+    <script src="illustrations.js"></script>
+    <script src="data.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
