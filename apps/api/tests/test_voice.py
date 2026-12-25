@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from akshara_api.config import Settings
+from akshara_api.main import create_app
+from schemas.document import UploadDocumentResponse
+from schemas.voice import AskAkshuResponse, ChapterAudioResponse
+from services.voice import split_into_sentences
+from tests.test_ingest import StubIndicOCRAdapter, _build_two_column_pdf
+
+
+def test_split_into_sentences_handles_latin_and_devanagari() -> None:
+    latin = split_into_sentences("One calm page. Two clear ideas! Does it work? Yes.")
+    assert latin == ["One calm page.", "Two clear ideas!", "Does it work?", "Yes."]
+
+    indic = split_into_sentences("अक्षरः न क्षरति। स्मृतिः गहरी भवति॥")
+    assert indic == ["अक्षरः न क्षरति।", "स्मृतिः गहरी भवति॥"]
+
+
+def test_voice_verbatim_podcast_and_grounded_ask_akshu(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "paper.pdf"
+    _build_two_column_pdf(pdf_path)
+
+    app = create_app(
+        settings=Settings(storage_dir=tmp_path / "data"),
+        ocr_adapter=StubIndicOCRAdapter(),
+    )
+    client = TestClient(app)
+
+    with pdf_path.open("rb") as f:
+        up = client.post(
+            "/v1/documents/upload",
+            files={"file": ("paper.pdf", f, "application/pdf")},
+        )
+    assert up.status_code == 202
+    doc_id = UploadDocumentResponse.model_validate(up.json()).document_id
+
+    # 1. Verbatim narration with strict monotonic alignment manifest
+    verb_resp = client.post(
+        f"/v1/documents/{doc_id}/chapters/0/audio",
+        json={"mode": "verbatim", "language": "en", "code_mix": False},
+    )
+    assert verb_resp.status_code == 200
+    verbatim = ChapterAudioResponse.model_validate(verb_resp.json())
+    assert verbatim.mode == "verbatim"
+    assert verbatim.duration_ms > 0
+    assert len(verbatim.alignment) >= 5
+    for idx, entry in enumerate(verbatim.alignment):
+        assert entry.end_ms > entry.start_ms
+        if idx > 0:
+            assert entry.start_ms == verbatim.alignment[idx - 1].end_ms
+    assert verbatim.alignment[-1].end_ms == verbatim.duration_ms
+
+    # Cached GET matches
+    get_verb = client.get(f"/v1/documents/{doc_id}/chapters/0/audio?mode=verbatim&language=en")
+    assert get_verb.status_code == 200
+    assert ChapterAudioResponse.model_validate(get_verb.json()).audio_url == verbatim.audio_url
+
+    # Audio bytes are valid playable RIFF/WAVE
+    wav_resp = client.get(verbatim.audio_url)
+    assert wav_resp.status_code == 200
+    assert wav_resp.headers["content-type"] == "audio/wav"
+    assert wav_resp.content[:4] == b"RIFF" and wav_resp.content[8:12] == b"WAVE"
+
+    # 2. Two-host podcast mode with distinct Host + Explainer speakers
+    pod_resp = client.post(
+        f"/v1/documents/{doc_id}/chapters/0/audio",
+        json={"mode": "podcast", "language": "hi", "code_mix": True},
+    )
+    assert pod_resp.status_code == 200
+    podcast = ChapterAudioResponse.model_validate(pod_resp.json())
+    assert podcast.mode == "podcast"
+    assert podcast.code_mix is True
+    speakers = {entry.speaker for entry in podcast.alignment}
+    assert {"Host", "Explainer"}.issubset(speakers)
+    pod_wav = client.get(podcast.audio_url)
+    assert pod_wav.status_code == 200
+    assert pod_wav.content[:4] == b"RIFF"
+
+    # 3. Grounded "Ask Akshu" Q&A stays strictly scoped to the document
+    ask_resp = client.post(
+        f"/v1/documents/{doc_id}/ask",
+        json={
+            "question": "How does hyphen dewrapping handle Self-Attention?",
+            "active_block_id": "ch01_p002",
+            "language": "en",
+            "code_mix": False,
+        },
+    )
+    assert ask_resp.status_code == 200
+    ans = AskAkshuResponse.model_validate(ask_resp.json())
+    assert ans.cited_block_ids
+    assert all(cid.startswith("ch01_") for cid in ans.cited_block_ids)
+    assert "Self-Attention" in ans.answer_text or "dewrapping" in ans.answer_text
+    ans_wav = client.get(ans.audio_url)
+    assert ans_wav.status_code == 200
+    assert ans_wav.content[:4] == b"RIFF"
+
+    # Out-of-document question still refuses to hallucinate outside doc
+    off_resp = client.post(
+        f"/v1/documents/{doc_id}/ask",
+        json={
+            "question": "What is the capital of Mars in year 3099?",
+            "active_block_id": "ch01_p001",
+            "language": "en",
+        },
+    )
+    assert off_resp.status_code == 200
+    off = AskAkshuResponse.model_validate(off_resp.json())
+    assert "does not directly cover" in off.answer_text
+    assert off.cited_block_ids == ["ch01_p001"]
+
+    # Missing document -> 404
+    assert client.post("/v1/documents/missing/ask", json={"question": "hi"}).status_code == 404
+    assert client.get("/v1/documents/missing/chapters/0/audio").status_code == 404
