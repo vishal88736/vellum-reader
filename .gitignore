@@ -24,3 +24,5 @@ __pycache__
 # Workspace artifacts
 .agents/
 screenshot-*.png
+data/
+apps/api/data/

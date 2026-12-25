@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -33,6 +35,11 @@ class Settings(BaseSettings):
     env: str = "development"
     cors_origins: list[str] = Field(default_factory=lambda: list(DEFAULT_DEV_ORIGINS))
     cors_origin_regex: str | None = DEFAULT_DEV_ORIGIN_REGEX
+    storage_dir: Path = Field(default_factory=lambda: Path("data"))
+    max_upload_mb: int = Field(default=50, ge=1, le=200)
+    sarvam_api_key: str | None = None
+    pgvector_dsn: str | None = None
+    allow_private_urls: bool = False
 
 
 def get_settings() -> Settings:
