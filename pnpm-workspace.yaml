@@ -1,0 +1,9 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# Hoisted linker keeps Expo SDK 58, Metro, NativeWind v4, and native autolinking
+# predictable across iOS, Android, and Web in a pnpm monorepo.
+nodeLinker: hoisted
+autoInstallPeers: true
+strictPeerDependencies: false

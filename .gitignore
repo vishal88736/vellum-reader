@@ -1,15 +1,26 @@
-.DS_Store
-screenshot-*.png
-node_modules/
-.next/
-out/
+node_modules
+.turbo
+.expo
+dist
+web-build
+coverage
+*.tsbuildinfo
 *.log
+.DS_Store
+
+# Python / FastAPI
+.venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+
+# Env files
 .env
-.env.*
+.env.local
+.env.*.local
 !.env.example
-data/*.db
-data/*.db-wal
-data/*.db-shm
+
+# Workspace artifacts
 .agents/
-next-env.d.ts
-tsconfig.tsbuildinfo
+screenshot-*.png

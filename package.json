@@ -1,29 +1,24 @@
 {
-  "name": "vellum-reader",
-  "version": "1.0.0",
+  "name": "akshara",
+  "version": "0.1.0",
   "private": true,
-  "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "typecheck": "tsc --noEmit"
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=20"
   },
-  "dependencies": {
-    "framer-motion": "^12.0.0",
-    "lucide-react": "^0.544.0",
-    "next": "^15.5.0",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "sarvamai": "latest",
-    "zod": "^3.25.0"
+  "scripts": {
+    "dev": "turbo run dev",
+    "dev:app": "turbo run dev --filter=@akshara/app",
+    "dev:web": "pnpm --filter @akshara/app web",
+    "dev:api": "turbo run dev --filter=@akshara/api",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "export:web": "pnpm --filter @akshara/app export:web"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.1.0",
-    "@types/node": "^22.15.0",
-    "@types/react": "^19.1.0",
-    "@types/react-dom": "^19.1.0",
-    "postcss": "^8.5.0",
-    "tailwindcss": "^4.1.0",
-    "typescript": "^5.8.0"
+    "turbo": "^2.11.17",
+    "typescript": "~5.9.2"
   }
 }
