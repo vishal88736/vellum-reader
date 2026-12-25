@@ -211,6 +211,7 @@ img {
   background: var(--bg-paper);
   border-radius: 44px;
   overflow: hidden;
+  isolation: isolate;
   box-shadow:
     0 28px 70px rgba(27, 25, 18, 0.16),
     0 8px 22px rgba(27, 25, 18, 0.08),
@@ -223,6 +224,7 @@ img {
 .view-container {
   position: relative;
   flex: 1;
+  border-radius: 44px;
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
@@ -468,12 +470,12 @@ img {
 
 .hero-title {
   font-family: var(--font-serif);
-  font-size: 20px;
+  font-size: 18.5px;
   font-weight: 500;
   line-height: 1.18;
   letter-spacing: -0.015em;
   color: #161816;
-  margin-bottom: 10px;
+  margin-bottom: 9px;
 }
 
 .hero-author {
@@ -694,11 +696,11 @@ img {
   position: absolute;
   top: 4px;
   left: 5px;
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 700;
   line-height: 1;
   color: #fff;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72), 0 0 2px rgba(0, 0, 0, 0.5);
 }
 
 .diary-num.dark {
@@ -1162,7 +1164,8 @@ img {
 /* Authentic PDF Journal Sheets (Screen 5) */
 .pdf-stage {
   background: var(--bg-pdf-backdrop);
-  padding: 6px 0 28px;
+  padding: 6px 0 36px;
+  min-height: calc(100% - 54px);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1776,6 +1779,7 @@ img {
     width: 100%;
     height: 100vh;
     border-radius: 0;
+    clip-path: none;
     box-shadow: none;
   }
 }
