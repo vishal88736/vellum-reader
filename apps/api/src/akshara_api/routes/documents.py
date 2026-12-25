@@ -1,0 +1,489 @@
+from __future__ import annotations
+
+import hashlib
+import math
+import os
+import uuid
+from pathlib import Path
+from typing import Annotated
+
+import httpx
+from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import FileResponse
+
+from schemas.document import (
+    EDITORIAL_COVER_COLORS,
+    BlocksPageResponse,
+    DocumentListResponse,
+    DocumentRecord,
+    DocumentStatusResponse,
+    PagePreviewBlock,
+    PagePreviewResponse,
+    SourceType,
+    TranslateBlockRequest,
+    TranslateBlockResponse,
+    UploadDocumentResponse,
+)
+from services.ingest import DocumentIngestionPipeline
+from services.ocr import INDIC_BCP47_MAP
+from services.store import DocumentStore
+
+router = APIRouter(prefix="/v1/documents", tags=["documents"])
+
+ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"}
+ALLOWED_UPLOAD_EXTS = {".pdf", ".epub"} | ALLOWED_IMAGE_EXTS
+
+
+def _pick_cover_color(seed: str) -> str:
+    digest = hashlib.sha256(seed.encode("utf-8")).digest()
+    return EDITORIAL_COVER_COLORS[digest[0] % len(EDITORIAL_COVER_COLORS)]
+
+
+def _infer_source_type(filename: str | None, content_type: str | None) -> SourceType:
+    ext = Path(filename or "").suffix.lower()
+    ctype = (content_type or "").lower()
+    if ext == ".pdf" or ctype == "application/pdf":
+        return "pdf"
+    if ext == ".epub" or ctype == "application/epub+zip":
+        return "epub"
+    if ext in ALLOWED_IMAGE_EXTS or ctype.startswith("image/"):
+        return "scan"
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Unsupported file type. Upload a PDF, EPUB, or image (PNG/JPG/WebP/TIFF).",
+    )
+
+
+def _get_store(request: Request) -> DocumentStore:
+    return request.app.state.document_store
+
+
+def _get_pipeline(request: Request) -> DocumentIngestionPipeline:
+    return request.app.state.ingestion_pipeline
+
+
+def _run_ingestion_job(
+    store: DocumentStore,
+    pipeline: DocumentIngestionPipeline,
+    document_id: str,
+    source_type: SourceType,
+    *,
+    source_path: Path | None,
+    source_url: str | None,
+    language_hint: str | None,
+) -> None:
+    def on_progress(stage, percent) -> None:
+        store.update_stage(
+            document_id,
+            status="parsing",
+            stage=stage,
+            progress_percent=percent,
+        )
+
+    try:
+        result = pipeline.ingest(
+            document_id,
+            source_type,
+            source_path=source_path,
+            source_url=source_url,
+            language_hint=language_hint,
+            on_progress=on_progress,
+        )
+        store.save_ingestion_result(
+            document_id,
+            title=result.title,
+            author=result.author,
+            detected_language=result.detected_language,
+            total_pages=result.total_pages,
+            blocks=result.blocks,
+        )
+    except Exception as exc:
+        store.update_stage(
+            document_id,
+            status="failed",
+            stage="failed",
+            progress_percent=0,
+            error=str(exc)[:500],
+        )
+
+
+@router.post("/upload", response_model=UploadDocumentResponse, status_code=status.HTTP_202_ACCEPTED)
+async def upload_document(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    file: Annotated[UploadFile | None, File()] = None,
+    url: Annotated[str | None, Form()] = None,
+    title: Annotated[str | None, Form()] = None,
+    author: Annotated[str | None, Form()] = None,
+    language_hint: Annotated[str | None, Form()] = None,
+) -> UploadDocumentResponse:
+    if (file is None) == (not url or not url.strip()):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Provide either a multipart 'file' upload or a 'url' form field.",
+        )
+
+    store = _get_store(request)
+    pipeline = _get_pipeline(request)
+    max_bytes = int(request.app.state.settings.max_upload_mb) * 1024 * 1024
+    document_id = f"doc_{uuid.uuid4().hex[:12]}"
+
+    source_path: Path | None = None
+    source_url: str | None = None
+
+    if file is not None:
+        source_type = _infer_source_type(file.filename, file.content_type)
+        ext = Path(file.filename or "").suffix.lower()
+        if ext not in ALLOWED_UPLOAD_EXTS:
+            ext = ".pdf" if source_type == "pdf" else ".epub" if source_type == "epub" else ".png"
+
+        content = await file.read()
+        if not content:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty.")
+        if len(content) > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=f"File exceeds maximum allowed size of {request.app.state.settings.max_upload_mb} MB.",
+            )
+
+        source_path = pipeline.document_dir(document_id) / f"source{ext}"
+        source_path.write_bytes(content)
+        default_title = Path(file.filename or "Untitled").stem or "Untitled"
+    else:
+        source_type = "url"
+        source_url = (url or "").strip()
+        if not source_url.startswith(("http://", "https://")):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Only http:// and https:// URLs are supported.",
+            )
+        default_title = source_url[:120]
+
+    record = DocumentRecord(
+        id=document_id,
+        title=(title or default_title).strip()[:512] or "Untitled",
+        author=(author or "Unknown").strip()[:256] or "Unknown",
+        source_type=source_type,
+        detected_language=(language_hint or "und").strip().lower().split("-")[0] or "und",
+        total_pages=0,
+        status="queued",
+        cover_color=_pick_cover_color(document_id),
+    )
+    store.create_document(
+        record,
+        source_path=str(source_path) if source_path else None,
+        source_url=source_url,
+        stage="queued",
+    )
+
+    background_tasks.add_task(
+        _run_ingestion_job,
+        store,
+        pipeline,
+        document_id,
+        source_type,
+        source_path=source_path,
+        source_url=source_url,
+        language_hint=language_hint,
+    )
+
+    return UploadDocumentResponse(
+        document_id=document_id,
+        status="queued",
+        stage="queued",
+        document=record,
+    )
+
+
+@router.get("", response_model=DocumentListResponse)
+async def list_documents(request: Request) -> DocumentListResponse:
+    items = _get_store(request).list_documents()
+    return DocumentListResponse(items=items, total=len(items))
+
+
+@router.get("/{document_id}/status", response_model=DocumentStatusResponse)
+async def get_document_status(request: Request, document_id: str) -> DocumentStatusResponse:
+    doc_status = _get_store(request).get_status(document_id)
+    if doc_status is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+    return doc_status
+
+
+@router.get("/{document_id}/blocks", response_model=BlocksPageResponse)
+async def get_document_blocks(
+    request: Request,
+    document_id: str,
+    chapter: Annotated[int, Query(ge=0)] = 0,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> BlocksPageResponse:
+    store = _get_store(request)
+    if store.get_document_summary(document_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+
+    offset = (page - 1) * page_size
+    items, total = store.get_blocks(document_id, chapter=chapter, offset=offset, limit=page_size)
+    total_pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
+
+    return BlocksPageResponse(
+        document_id=document_id,
+        chapter=chapter,
+        page=page,
+        page_size=page_size,
+        total_blocks=total,
+        total_pages=total_pages,
+        has_next=(offset + len(items)) < total,
+        items=items,
+    )
+
+
+def _resolve_render_source_type(source_type_str: str, source_path_str: str) -> SourceType:
+    if source_type_str == "url" and source_path_str.endswith(".pdf"):
+        return "pdf"
+    if source_type_str == "url" and source_path_str.lower().endswith(tuple(ALLOWED_IMAGE_EXTS)):
+        return "scan"
+    return source_type_str  # type: ignore[return-value]
+
+
+@router.get("/{document_id}/page/{page_num}", response_model=PagePreviewResponse)
+async def get_document_page_preview(
+    request: Request,
+    document_id: str,
+    page_num: int,
+) -> PagePreviewResponse:
+    if page_num < 1:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="page_num must be >= 1.")
+
+    store = _get_store(request)
+    pipeline = _get_pipeline(request)
+    source_info = store.get_source_info(document_id)
+    if source_info is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+
+    source_path_str, _, source_type_str = source_info
+    if not source_path_str:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Original page preview is not available for this document source.",
+        )
+
+    source_type = _resolve_render_source_type(source_type_str, source_path_str)
+
+    try:
+        _, width, height = pipeline.render_page_preview(
+            document_id,
+            page_num,
+            source_path=Path(source_path_str),
+            source_type=source_type,
+        )
+    except IndexError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    page_blocks = store.get_page_blocks(document_id, page_num)
+    preview_blocks = [
+        PagePreviewBlock(
+            block_id=blk.block_id,
+            type=blk.type,
+            bbox=blk.bbox,
+            text_preview=blk.text[:160],
+        )
+        for blk in page_blocks
+        if blk.bbox is not None
+    ]
+
+    return PagePreviewResponse(
+        document_id=document_id,
+        page_number=page_num,
+        image_url=f"/v1/documents/{document_id}/page/{page_num}/image",
+        width=width,
+        height=height,
+        blocks=preview_blocks,
+    )
+
+
+@router.get("/{document_id}/page/{page_num}/image")
+async def get_document_page_image(
+    request: Request,
+    document_id: str,
+    page_num: int,
+) -> FileResponse:
+    if page_num < 1:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="page_num must be >= 1.")
+
+    store = _get_store(request)
+    pipeline = _get_pipeline(request)
+    source_info = store.get_source_info(document_id)
+    if source_info is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+
+    source_path_str, _, source_type_str = source_info
+    if not source_path_str:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Original page image is not available for this document.",
+        )
+
+    source_type = _resolve_render_source_type(source_type_str, source_path_str)
+    try:
+        webp_path, _, _ = pipeline.render_page_preview(
+            document_id,
+            page_num,
+            source_path=Path(source_path_str),
+            source_type=source_type,
+        )
+    except (IndexError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    return FileResponse(
+        webp_path,
+        media_type="image/webp",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@router.get("/{document_id}/figures/{filename}")
+async def get_document_figure(
+    request: Request,
+    document_id: str,
+    filename: str,
+) -> FileResponse:
+    safe_name = Path(filename).name
+    if safe_name != filename or ".." in filename:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid figure filename.")
+
+    pipeline = _get_pipeline(request)
+    fig_path = pipeline.storage_dir / "documents" / document_id / "figures" / safe_name
+    if not fig_path.exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Figure not found.")
+
+    return FileResponse(
+        fig_path,
+        media_type="image/webp",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+_OFFLINE_GLOSSARY: dict[str, dict[str, str]] = {
+    "hi": {
+        "akshara": "अक्षर (अविनाशी वर्ण/ज्ञान)",
+        "reading": "पठन",
+        "memory": "स्मृति",
+        "attention": "ध्यान",
+        "energy": "ऊर्जा",
+        "equation": "समीकरण",
+        "layout": "विन्यास",
+        "clarity": "स्पष्टता",
+        "chapter": "अध्याय",
+        "light": "प्रकाश",
+        "mass": "द्रव्यमान",
+    },
+    "sa": {
+        "akshara": "अक्षरम् (न क्षरति इति)",
+        "reading": "पठनम्",
+        "memory": "स्मृतिः",
+        "attention": "अवधानम्",
+        "clarity": "स्पष्टता",
+        "chapter": "अध्यायः",
+        "energy": "ऊर्जा",
+        "light": "प्रकाशः",
+    },
+    "ta": {
+        "akshara": "அக்ஷரம் (அழியாத எழுத்து)",
+        "reading": "வாசிப்பு",
+        "memory": "நினைவாற்றல்",
+        "attention": "கவனம்",
+        "clarity": "தெளிவு",
+        "energy": "ஆற்றல்",
+    },
+    "en": {
+        "अक्षर": "imperishable syllable / letter",
+        "अक्षरः": "that which does not perish (Akshara)",
+        "क्षरति": "perishes, fades away",
+        "स्मृति": "memory / recollection",
+        "ध्यान": "focused attention",
+    },
+}
+
+
+def _to_sarvam_lang(code: str) -> str:
+    if "-" in code:
+        return code
+    return INDIC_BCP47_MAP.get(code.lower(), "en-IN")
+
+
+@router.post("/{document_id}/translate-block", response_model=TranslateBlockResponse)
+async def translate_block(
+    request: Request,
+    document_id: str,
+    payload: TranslateBlockRequest,
+) -> TranslateBlockResponse:
+    store = _get_store(request)
+    doc = store.get_document_summary(document_id)
+    if doc is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+
+    block = store.get_block(document_id, payload.block_id)
+    source_text = (payload.selection or payload.text or (block.text if block else "")).strip()
+    if not source_text:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Block text not found.")
+
+    src_lang = (payload.source_language or doc.detected_language or "en").lower().split("-")[0]
+    tgt_lang = payload.target_language.lower().split("-")[0]
+    api_key = request.app.state.settings.sarvam_api_key or os.environ.get("SARVAM_API_KEY")
+
+    if api_key and src_lang != tgt_lang:
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(
+                    "https://api.sarvam.ai/translate",
+                    headers={
+                        "api-subscription-key": api_key,
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "input": source_text[:2000],
+                        "source_language_code": _to_sarvam_lang(src_lang),
+                        "target_language_code": _to_sarvam_lang(tgt_lang),
+                        "model": "sarvam-translate:v1",
+                    },
+                )
+                resp.raise_for_status()
+                translated = str(resp.json().get("translated_text", "")).strip()
+                if translated:
+                    return TranslateBlockResponse(
+                        document_id=document_id,
+                        block_id=payload.block_id,
+                        source_text=source_text,
+                        translated_text=translated,
+                        source_language=src_lang,
+                        target_language=tgt_lang,
+                        provider="sarvam-translate",
+                    )
+        except Exception:
+            pass
+
+    glossary = _OFFLINE_GLOSSARY.get(tgt_lang, {})
+    normalized_key = source_text.strip(".,;:!?\"'()[]।").lower()
+    if normalized_key in glossary:
+        translated = glossary[normalized_key]
+    elif src_lang == tgt_lang:
+        translated = source_text
+    else:
+        translated = f"[{tgt_lang.upper()}] {source_text}"
+
+    return TranslateBlockResponse(
+        document_id=document_id,
+        block_id=payload.block_id,
+        source_text=source_text,
+        translated_text=translated,
+        source_language=src_lang,
+        target_language=tgt_lang,
+        provider="offline-fallback",
+        note=(
+            None
+            if api_key
+            else "Offline preview — set AKSHARA_SARVAM_API_KEY / SARVAM_API_KEY for live Sarvam translation."
+        ),
+    )
