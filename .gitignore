@@ -1,4 +1,15 @@
 .DS_Store
 screenshot-*.png
 node_modules/
+.next/
+out/
 *.log
+.env
+.env.*
+!.env.example
+data/*.db
+data/*.db-wal
+data/*.db-shm
+.agents/
+next-env.d.ts
+tsconfig.tsbuildinfo
