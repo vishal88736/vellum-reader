@@ -1,9 +1,10 @@
 import "../global.css";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { colors, fontFamilies } from "@akshara/tokens";
-import { Platform } from "react-native";
+import { OfflineBanner } from "@/components/OfflineBanner";
 
 const headerFont = Platform.select({
   ios: fontFamilies.serif.native,
@@ -15,6 +16,7 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <StatusBar style="dark" />
+      <OfflineBanner />
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: colors.parchment },
@@ -28,7 +30,8 @@ export default function RootLayout() {
           contentStyle: { backgroundColor: colors.parchment },
         }}
       >
-        <Stack.Screen name="index" options={{ title: "Akshara" }} />
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="doc/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="dev/akshu" options={{ title: "Akshu Debug · v2.0" }} />
       </Stack>
     </SafeAreaProvider>
