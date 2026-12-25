@@ -1,0 +1,26 @@
+{
+  "name": "@akshara/schema",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "test": "node -e \"const s = require('./dist/index.js'); s.DocumentRecordSchema.parse({ id: 'doc_1', title: 'Test', author: 'A', source_type: 'pdf', detected_language: 'en', total_pages: 1, status: 'ready', cover_color: '#1D4D4F', created_at: '2026-01-01T00:00:00Z' }); s.ContentBlockSchema.parse({ block_id: 'ch01_p001', chapter_index: 0, page_number: 1, type: 'paragraph', text: 'Hello', bbox: [0.1, 0.2, 0.9, 0.4], figure_url: null, citation_refs: ['1'] }); const init = s.createInitialSrsState(new Date('2026-01-01T00:00:00Z')); const reviewed = s.reviewSrsCard(init, 3, new Date('2026-01-01T00:00:00Z')); if (reviewed.interval_days !== 1 || s.computeMemoryRestoredPercent([reviewed], new Date('2026-01-01T00:00:00Z')) < 90) process.exit(1); console.log('schema + srs ok');\""
+  },
+  "dependencies": {
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "typescript": "~5.9.2"
+  }
+}
