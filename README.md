@@ -69,12 +69,11 @@ flowchart LR
 │   │   ├── services/        # ingest.py, ocr.py, comic.py, voice.py, store.py
 │   │   ├── src/akshara_api/ # FastAPI entrypoint, config, REST route modules
 │   │   └── tests/           # pytest suite (40+ tests covering ingest, comic, voice, providers)
-│   ├── app/                 # Expo SDK 58 app (iOS, Android, Web via Metro + NativeWind v4)
-│   │   ├── app/             # Expo Router: (tabs)/, doc/[id].tsx, dev/akshu.tsx
-│   │   ├── components/      # reader/, comic/, audio/, MilestoneSheet, OfflineBanner
-│   │   ├── lib/             # API client, offline sample data, Zustand store, formula decoder
-│   │   └── services/        # offlineCache.ts
-│   └── video/               # Self-contained Remotion 4 workspace (excluded from pnpm workspace)
+│   └── app/                 # Expo SDK 58 app (iOS, Android, Web via Metro + NativeWind v4)
+│       ├── app/             # Expo Router: (tabs)/, doc/[id].tsx, dev/akshu.tsx
+│       ├── components/      # reader/, comic/, audio/, MilestoneSheet, OfflineBanner
+│       ├── lib/             # API client, offline sample data, Zustand store, formula decoder
+│       └── services/        # offlineCache.ts
 ├── packages/
 │   ├── tokens/              # Locked editorial palette, night theme, typography, Tailwind preset
 │   ├── schema/              # Strict Zod schemas matching backend Pydantic models + SRS math
@@ -110,7 +109,6 @@ flowchart LR
 - **Node.js** `>= 20`
 - **pnpm** `11.25.0` (configured via `packageManager` in root `package.json`)
 - **Python** `>= 3.11` and **[uv](https://docs.astral.sh/uv/)** (for `apps/api`)
-- **Optional:** `ffmpeg` and Chromium (for rendering Remotion videos in `apps/video`)
 
 ---
 
@@ -211,44 +209,6 @@ Base URL: `http://localhost:8000` (interactive docs at `/docs` when running).
 
 ---
 
-## Product Demo & Launch Videos (`apps/video`)
-
-`apps/video` is a self-contained Remotion 4 project (excluded from `pnpm-workspace.yaml` via `!apps/video`) that renders deterministic H.264 `yuv420p` videos mirroring the app's exact palette, typography, and Akshu v2.0 vector geometry.
-
-```bash
-cd apps/video
-npm install
-
-# Generate procedural SFX track (public/sfx-track.wav)
-npm run gen:sfx
-
-# Launch interactive Remotion Studio
-npm run studio
-
-# Typecheck
-npm run typecheck
-
-# Render keyframe verification stills (frames 10, 150, 380, 570, 720)
-npm run render:stills
-
-# Render 25s product walkthrough (1920x1080, 750 frames)
-npm run render
-
-# Render optional 25s 1:1 square variant (1080x1080)
-npm run render:square
-
-# Render 30s beat-synced 16:9 launch film (1920x1080, 900 frames)
-npm run render:launch
-```
-
-Rendered files are written to `apps/video/out/`:
-- `akshara-demo-1080p.mp4` — 25s (`1920×1080`, `30fps`, `750` frames) with procedural SFX
-- `akshara-launch-30s-1080p.mp4` — 30s (`1920×1080`, `30fps`, `900` frames) synced to `public/launch-clip.wav` (`115.38 BPM`)
-
-`remotion.config.ts` automatically uses `/usr/bin/chromium` when present so local Linux renders skip downloading Chrome Headless Shell.
-
----
-
 ## Verification & Testing
 
 ```bash
@@ -260,9 +220,6 @@ pnpm test
 
 # Backend pytest suite directly
 cd apps/api && uv run pytest -v
-
-# Remotion video workspace typecheck
-cd apps/video && npm run typecheck
 ```
 
 If `pnpm` attempts unwanted optional-binary downloads when running scripts, pass `--config.verify-deps-before-run=false` (for example: `pnpm --config.verify-deps-before-run=false turbo typecheck lint test`).
@@ -274,4 +231,3 @@ If `pnpm` attempts unwanted optional-binary downloads when running scripts, pass
 - Default backend mode (`AKSHARA_PROVIDER_MODE=mock`) uses local SQLite WAL storage and deterministic mock adapters so development and CI require zero paid API keys.
 - Live external AI providers, Postgres + `pgvector` retrieval, and native iOS/Android simulator builds require configuring your own API keys, DSN, and native toolchains.
 - `expo-sqlite`, `expo-file-system`, and `expo-network` are listed in `apps/app/package.json` and lazily loaded on native with `localStorage`/in-memory fallbacks on web; run `pnpm install` when locking updated native resolutions.
-- Large generated media files in `apps/video/out/` and `apps/video/public/launch-*.{mp3,wav}` should be ignored or tracked via Git LFS if committing `apps/video`.
