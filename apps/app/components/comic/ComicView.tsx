@@ -1,0 +1,906 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AkshuMascot } from "@akshara/akshu";
+import type { ComicChapter, ComicPanel, ComicStyle, ContentBlock } from "@akshara/schema";
+import { colors, fontFamilies, lineHeights } from "@akshara/tokens";
+import {
+  Image,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  useWindowDimensions,
+  View,
+  type ScrollViewInstance,
+} from "react-native";
+import Svg, { Circle, Line, Path, Polygon, Rect } from "react-native-svg";
+import { BookOpenIcon, CloseIcon, SparkleIcon } from "@/components/Icons";
+import {
+  absoluteApiUrl,
+  buildSampleComicChapter,
+  fetchComicJob,
+  isSampleDocument,
+  triggerComicGeneration,
+} from "@/lib/api";
+import { useAksharaStore } from "@/lib/store";
+
+interface ComicViewProps {
+  documentId: string;
+  documentTitle: string;
+  chapterIndex?: number;
+  blocks: ContentBlock[];
+  onOpenBlockInReadMode: (blockId: string) => void;
+}
+
+const sansFont = Platform.select({
+  ios: fontFamilies.sans.native,
+  android: fontFamilies.sans.android,
+  default: fontFamilies.sans.web,
+});
+
+const serifFont = Platform.select({
+  ios: fontFamilies.serif.native,
+  android: fontFamilies.serif.android,
+  default: fontFamilies.serif.web,
+});
+
+const STYLE_OPTIONS: Array<{ id: ComicStyle; label: string }> = [
+  { id: "editorial_ink", label: "Editorial Ink" },
+  { id: "webtoon", label: "Webtoon" },
+  { id: "whiteboard", label: "Whiteboard" },
+];
+
+/** Clean text-free SVG panel illustration matching style & continuity_bible anchors for sample docs. */
+function ProceduralPanelArt({
+  panel,
+  style,
+  index,
+}: {
+  panel: ComicPanel;
+  style: ComicStyle;
+  index: number;
+}) {
+  const variant = index % 3;
+  const bg =
+    style === "whiteboard"
+      ? colors.surface
+      : style === "webtoon"
+        ? colors.cardBg
+        : colors.parchment;
+
+  return (
+    <View style={{ width: "100%", aspectRatio: 4 / 3, backgroundColor: bg, overflow: "hidden" }}>
+      <Svg width="100%" height="100%" viewBox="0 0 320 240">
+        {style === "editorial_ink" && (
+          <>
+            <Rect x={0} y={168} width={320} height={72} fill="#EFE8D9" />
+            <Line x1={0} y1={168} x2={320} y2={168} stroke={colors.ink} strokeWidth={2.5} />
+            {[24, 52, 80, 240, 268, 296].map((x) => (
+              <Line key={x} x1={x} y1={176} x2={x - 8} y2={188} stroke="#D4C9B6" strokeWidth={1.6} />
+            ))}
+          </>
+        )}
+
+        {style === "webtoon" && (
+          <>
+            <Rect x={0} y={0} width={320} height={106} fill="#F7F2E8" />
+            <Circle cx={240 - variant * 55} cy={52} r={26} fill={colors.gold} stroke={colors.ink} strokeWidth={2} />
+            <Rect x={0} y={170} width={320} height={70} fill="#E4DDCE" />
+            <Line x1={0} y1={170} x2={320} y2={170} stroke={colors.ink} strokeWidth={2} />
+          </>
+        )}
+
+        {style === "whiteboard" && (
+          <>
+            {[40, 88, 136, 184, 232, 280].map((x) =>
+              [36, 84, 132, 180].map((y) => (
+                <Circle key={`${x}-${y}`} cx={x} cy={y} r={1.8} fill="#DFD6C5" />
+              )),
+            )}
+          </>
+        )}
+
+        {/* Radial insight bursts on key-insight / twist panels */}
+        {panel.is_twist_or_key_insight &&
+          [0, 36, 72, 108, 144, 180, 216, 252, 288, 324].map((deg) => {
+            const rad = (deg * Math.PI) / 180;
+            const x1 = 160 + Math.cos(rad) * 76;
+            const y1 = 104 + Math.sin(rad) * 60;
+            const x2 = 160 + Math.cos(rad) * 124;
+            const y2 = 104 + Math.sin(rad) * 96;
+            return (
+              <Line
+                key={deg}
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke={colors.gold}
+                strokeWidth={2.5}
+                strokeLinecap="round"
+              />
+            );
+          })}
+
+        {/* Continuity Anchor 1: Reader (teal coat + cream notebook) */}
+        <Rect
+          x={variant === 2 ? 78 : 58}
+          y={114}
+          width={44}
+          height={68}
+          rx={14}
+          fill={colors.teal}
+          stroke={colors.ink}
+          strokeWidth={2.6}
+        />
+        <Circle
+          cx={variant === 2 ? 100 : 80}
+          cy={88}
+          r={16}
+          fill={colors.blush}
+          stroke={colors.ink}
+          strokeWidth={2.6}
+        />
+        <Rect
+          x={variant === 2 ? 114 : 96}
+          y={132}
+          width={28}
+          height={26}
+          rx={4}
+          fill={colors.surface}
+          stroke={colors.ink}
+          strokeWidth={2}
+        />
+        <Line
+          x1={variant === 2 ? 128 : 110}
+          y1={132}
+          x2={variant === 2 ? 128 : 110}
+          y2={158}
+          stroke={colors.terracotta}
+          strokeWidth={1.6}
+        />
+
+        {/* Continuity Anchor 2: Guide or Concept Graph */}
+        {variant === 1 ? (
+          <>
+            <Rect x={182} y={64} width={96} height={86} rx={12} fill={colors.surface} stroke={colors.ink} strokeWidth={2.5} />
+            <Path d="M200,124 L228,88 L260,112" stroke={colors.teal} strokeWidth={3} fill="none" strokeLinecap="round" />
+            <Circle cx={200} cy={124} r={8} fill={colors.teal} stroke={colors.ink} strokeWidth={2} />
+            <Circle cx={228} cy={88} r={8} fill={colors.gold} stroke={colors.ink} strokeWidth={2} />
+            <Circle cx={260} cy={112} r={8} fill={colors.terracotta} stroke={colors.ink} strokeWidth={2} />
+          </>
+        ) : (
+          <>
+            <Rect x={208} y={116} width={44} height={66} rx={14} fill={colors.terracotta} stroke={colors.ink} strokeWidth={2.6} />
+            <Circle cx={230} cy={90} r={15} fill={colors.surface} stroke={colors.ink} strokeWidth={2.6} />
+            <Circle cx={223} cy={89} r={5} fill="none" stroke={colors.gold} strokeWidth={2} />
+            <Circle cx={237} cy={89} r={5} fill="none" stroke={colors.gold} strokeWidth={2} />
+            <Line x1={228} y1={89} x2={232} y2={89} stroke={colors.gold} strokeWidth={1.8} />
+          </>
+        )}
+
+        {/* Connecting arc + Gold insight diamond motif */}
+        <Path
+          d="M114,72 Q160,34 206,72"
+          stroke={colors.terracotta}
+          strokeWidth={2.4}
+          strokeDasharray="6,4"
+          fill="none"
+        />
+        <Polygon
+          points={panel.is_twist_or_key_insight ? "160,36 173,49 160,62 147,49" : "160,40 169,49 160,58 151,49"}
+          fill={colors.gold}
+          stroke={colors.ink}
+          strokeWidth={2.2}
+          strokeLinejoin="round"
+        />
+      </Svg>
+    </View>
+  );
+}
+
+export function ComicView({
+  documentId,
+  documentTitle,
+  chapterIndex = 0,
+  blocks,
+  onOpenBlockInReadMode,
+}: ComicViewProps) {
+  const { width } = useWindowDimensions();
+  const isWide = width >= 768;
+
+  const activeBlockId = useAksharaStore((s) => s.activeBlockId);
+  const setActiveBlockId = useAksharaStore((s) => s.setActiveBlockId);
+  const targetLanguage = useAksharaStore((s) => s.targetLanguage);
+  const typography = useAksharaStore((s) => s.typography);
+
+  const [style, setStyle] = useState<ComicStyle>("editorial_ink");
+  const [comic, setComic] = useState<ComicChapter | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [progress, setProgress] = useState({ rendered: 0, total: 0, percent: 0, status: "idle" });
+  const [error, setError] = useState<string | null>(null);
+  const [selectedPanelId, setSelectedPanelId] = useState<string | null>(null);
+  const [proofPanel, setProofPanel] = useState<ComicPanel | null>(null);
+  const [bibleExpanded, setBibleExpanded] = useState(false);
+
+  const columns = !isWide ? 1 : width >= 1120 && comic?.panels.length !== 4 ? 3 : 2;
+
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const panelOffsets = useRef<Record<string, number>>({});
+
+  const isNight = typography.theme === "night";
+  const pageBg = isNight ? colors.nightBg : colors.parchment;
+  const cardBg = isNight ? colors.nightSurface : colors.surface;
+  const mutedBg = isNight ? "#262420" : colors.cardBg;
+  const ink = isNight ? colors.nightInk : colors.ink;
+  const muted = isNight ? "#A8A295" : colors.mutedInk;
+  const border = isNight ? "#3A3832" : colors.ink;
+
+  const runGeneration = useCallback(
+    async (chosenStyle: ComicStyle) => {
+      setError(null);
+      setGenerating(true);
+      setProofPanel(null);
+      setProgress({ rendered: 0, total: Math.min(6, Math.max(1, blocks.length)), percent: 15, status: "planning_script" });
+
+      if (isSampleDocument(documentId)) {
+        const built = buildSampleComicChapter({
+          documentId,
+          documentTitle,
+          chapterIndex,
+          blocks,
+          style: chosenStyle,
+          targetLanguage,
+        });
+        setProgress({ rendered: 0, total: built.panels.length, percent: 45, status: "rendering_panels" });
+        await new Promise((resolve) => setTimeout(resolve, 180));
+        setComic(built);
+        setProgress({
+          rendered: built.panels.length,
+          total: built.panels.length,
+          percent: 100,
+          status: "ready",
+        });
+        setGenerating(false);
+        return;
+      }
+
+      try {
+        const started = await triggerComicGeneration({
+          documentId,
+          chapterIndex,
+          style: chosenStyle,
+          targetLanguage,
+          maxPanels: 6,
+        });
+        setProgress({
+          rendered: started.rendered_panels,
+          total: started.total_panels,
+          percent: started.progress_percent,
+          status: started.status,
+        });
+
+        for (let i = 0; i < 60; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 750));
+          const job = await fetchComicJob(documentId, chapterIndex);
+          if (!job) continue;
+          setProgress({
+            rendered: job.rendered_panels,
+            total: job.total_panels,
+            percent: job.progress_percent,
+            status: job.status,
+          });
+          if (job.status === "ready" && job.comic) {
+            setComic(job.comic);
+            setGenerating(false);
+            return;
+          }
+          if (job.status === "failed") {
+            setError(job.error || "Comic generation failed.");
+            setGenerating(false);
+            return;
+          }
+        }
+        setError("Comic generation timed out.");
+      } catch {
+        // Fallback smoothly to grounded client comic chapter if API is offline.
+        const fallback = buildSampleComicChapter({
+          documentId,
+          documentTitle,
+          chapterIndex,
+          blocks,
+          style: chosenStyle,
+          targetLanguage,
+        });
+        setComic(fallback);
+        setProgress({
+          rendered: fallback.panels.length,
+          total: fallback.panels.length,
+          percent: 100,
+          status: "ready",
+        });
+      } finally {
+        setGenerating(false);
+      }
+    },
+    [blocks, chapterIndex, documentId, documentTitle, targetLanguage],
+  );
+
+  // Auto-load existing comic chapter or generate sample comic chapter on entry
+  useEffect(() => {
+    let alive = true;
+    const bootstrap = async () => {
+      if (blocks.length === 0) return;
+      if (isSampleDocument(documentId)) {
+        const built = buildSampleComicChapter({
+          documentId,
+          documentTitle,
+          chapterIndex,
+          blocks,
+          style,
+          targetLanguage,
+        });
+        if (alive) {
+          setComic(built);
+          setProgress({ rendered: built.panels.length, total: built.panels.length, percent: 100, status: "ready" });
+        }
+        return;
+      }
+      try {
+        const existing = await fetchComicJob(documentId, chapterIndex);
+        if (!alive) return;
+        if (existing?.status === "ready" && existing.comic) {
+          setComic(existing.comic);
+          setStyle(existing.style);
+          setProgress({
+            rendered: existing.rendered_panels,
+            total: existing.total_panels,
+            percent: 100,
+            status: "ready",
+          });
+        }
+      } catch {
+        // Wait for user to click Generate when API is offline.
+      }
+    };
+    void bootstrap();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [documentId, chapterIndex, blocks.length]);
+
+  // Sync scroll position & active panel from shared Zustand activeBlockId
+  useEffect(() => {
+    if (!comic || !activeBlockId) return;
+    const match = comic.panels.find((p) => p.source_block_ids.includes(activeBlockId));
+    if (!match) return;
+    setSelectedPanelId(match.panel_id);
+    const y = panelOffsets.current[match.panel_id];
+    if (typeof y === "number") {
+      scrollRef.current?.scrollTo({ y: Math.max(0, y - 24), animated: true });
+    }
+  }, [activeBlockId, comic]);
+
+  // Keyboard arrow navigation on Web spreads
+  useEffect(() => {
+    if (Platform.OS !== "web" || !comic || comic.panels.length === 0) return;
+    const handleKey = (event: KeyboardEvent) => {
+      const idx = Math.max(
+        0,
+        comic.panels.findIndex((p) => p.panel_id === selectedPanelId),
+      );
+      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+        event.preventDefault();
+        const next = comic.panels[Math.min(comic.panels.length - 1, idx + 1)];
+        if (next) {
+          setSelectedPanelId(next.panel_id);
+          setActiveBlockId(next.source_block_ids[0] ?? null);
+        }
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const prev = comic.panels[Math.max(0, idx - 1)];
+        if (prev) {
+          setSelectedPanelId(prev.panel_id);
+          setActiveBlockId(prev.source_block_ids[0] ?? null);
+        }
+      } else if (event.key === "Enter" && comic.panels[idx]) {
+        setProofPanel(comic.panels[idx]!);
+      } else if (event.key === "Escape") {
+        setProofPanel(null);
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [comic, selectedPanelId, setActiveBlockId]);
+
+  const selectPanel = (panel: ComicPanel) => {
+    setSelectedPanelId(panel.panel_id);
+    if (panel.source_block_ids[0]) {
+      setActiveBlockId(panel.source_block_ids[0]);
+    }
+    setProofPanel(panel);
+  };
+
+  const proofBlocks: ContentBlock[] = proofPanel
+    ? proofPanel.source_block_ids
+        .map((bid) => blocks.find((b) => b.block_id === bid))
+        .filter((b): b is ContentBlock => Boolean(b))
+    : [];
+
+  const renderProofDrawerContent = (panel: ComicPanel) => (
+    <View style={{ flex: 1, backgroundColor: isNight ? colors.nightSurface : colors.cardBg }}>
+      <View
+        className="flex-row items-center justify-between"
+        style={{
+          paddingHorizontal: 16,
+          paddingVertical: 14,
+          borderBottomWidth: 1,
+          borderBottomColor: isNight ? "#3A3832" : "#DED5C5",
+        }}
+      >
+        <View>
+          <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: colors.terracotta, letterSpacing: 1 }}>
+            PANEL-TO-PROOF PROVENANCE
+          </Text>
+          <Text style={{ fontFamily: sansFont, fontSize: 14, fontWeight: "700", color: ink }}>
+            {panel.panel_id} · {proofBlocks.length} source block{proofBlocks.length === 1 ? "" : "s"}
+          </Text>
+        </View>
+        <Pressable
+          onPress={() => setProofPanel(null)}
+          accessibilityLabel="Close provenance drawer"
+          style={{
+            width: 30,
+            height: 30,
+            borderRadius: 15,
+            backgroundColor: cardBg,
+            alignItems: "center",
+            justifyContent: "center",
+            borderWidth: 1,
+            borderColor: isNight ? "#3A3832" : "#DED5C5",
+          }}
+        >
+          <CloseIcon size={14} color={ink} />
+        </Pressable>
+      </View>
+
+      <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+        {proofBlocks.map((blk) => (
+          <View
+            key={blk.block_id}
+            style={{
+              backgroundColor: cardBg,
+              borderRadius: 14,
+              borderWidth: 1.5,
+              borderColor: colors.gold,
+              padding: 14,
+              gap: 8,
+            }}
+          >
+            <View className="flex-row items-center justify-between">
+              <View style={{ backgroundColor: mutedBg, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}>
+                <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: colors.teal }}>
+                  {blk.type.toUpperCase()} · {blk.block_id}
+                </Text>
+              </View>
+              <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: muted }}>
+                Page {blk.page_number}
+              </Text>
+            </View>
+            <Text
+              selectable
+              style={{
+                fontFamily: serifFont,
+                fontSize: 16,
+                lineHeight: Math.round(16 * lineHeights.indic),
+                color: ink,
+              }}
+            >
+              {blk.text}
+            </Text>
+            <Pressable
+              onPress={() => {
+                setProofPanel(null);
+                onOpenBlockInReadMode(blk.block_id);
+              }}
+              className="flex-row items-center gap-1.5"
+              style={{ alignSelf: "flex-start", paddingTop: 2 }}
+            >
+              <BookOpenIcon size={14} color={colors.terracotta} />
+              <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.terracotta }}>
+                Open exact sentence in Read mode →
+              </Text>
+            </Pressable>
+          </View>
+        ))}
+
+        <View style={{ paddingTop: 4, gap: 4 }}>
+          <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: muted, letterSpacing: 0.9 }}>
+            SCENE PROMPT (TEXT-FREE)
+          </Text>
+          <Text style={{ fontFamily: sansFont, fontSize: 12, lineHeight: 18, color: muted }}>
+            {panel.scene_prompt}
+          </Text>
+        </View>
+      </ScrollView>
+    </View>
+  );
+
+  return (
+    <View style={{ flex: 1, flexDirection: "row", backgroundColor: pageBg }}>
+      <ScrollView
+        ref={scrollRef}
+        style={{ flex: 1 }}
+        contentContainerStyle={{
+          paddingHorizontal: isWide ? 28 : 14,
+          paddingTop: 16,
+          paddingBottom: 88,
+          alignItems: "center",
+        }}
+      >
+        <View style={{ width: "100%", maxWidth: 1160, gap: 16 }}>
+          {/* Style selector + generate bar */}
+          <View className="flex-row flex-wrap items-center justify-between gap-2">
+            <View className="flex-row flex-wrap items-center gap-2">
+              {STYLE_OPTIONS.map((opt) => {
+                const active = style === opt.id;
+                return (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() => {
+                      setStyle(opt.id);
+                      void runGeneration(opt.id);
+                    }}
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 6,
+                      borderRadius: 999,
+                      backgroundColor: active ? colors.teal : mutedBg,
+                      borderWidth: 1,
+                      borderColor: active ? colors.teal : isNight ? "#3A3832" : "#D6CCBA",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontFamily: sansFont,
+                        fontSize: 12,
+                        fontWeight: "700",
+                        color: active ? colors.surface : ink,
+                      }}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View className="flex-row items-center gap-2">
+              {isWide && comic && (
+                <Text style={{ fontFamily: sansFont, fontSize: 11, color: muted }}>
+                  ← → navigate · Enter proof
+                </Text>
+              )}
+              <Pressable
+                onPress={() => void runGeneration(style)}
+                style={{
+                  paddingHorizontal: 13,
+                  paddingVertical: 6,
+                  borderRadius: 999,
+                  backgroundColor: colors.terracotta,
+                }}
+              >
+                <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.surface }}>
+                  {comic ? "Regenerate" : "Generate Comic"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+
+          {/* Empty / Generating state: Akshu thinking with panel-by-panel progress */}
+          {(generating || !comic) && (
+            <View
+              style={{
+                backgroundColor: cardBg,
+                borderRadius: 22,
+                borderWidth: 1.5,
+                borderColor: border,
+                padding: 32,
+                alignItems: "center",
+                gap: 14,
+              }}
+            >
+              <AkshuMascot state="thinking" size={112} animated />
+              <View style={{ alignItems: "center", gap: 6, width: "100%", maxWidth: 420 }}>
+                <Text style={{ fontFamily: serifFont, fontSize: 22, fontWeight: "700", color: ink }}>
+                  {generating ? "Storyboarding chapter panels…" : "Turn this chapter into a comic"}
+                </Text>
+                <Text style={{ fontFamily: sansFont, fontSize: 13, color: muted, textAlign: "center" }}>
+                  {error
+                    ? error
+                    : generating
+                      ? `${progress.status.replace("_", " ")} · Panel ${progress.rendered}/${progress.total || "…"} (${progress.percent}%)`
+                      : "Grounded script planner locks character continuity and links every panel to its exact source block."}
+                </Text>
+                {generating && (
+                  <View
+                    style={{
+                      width: "100%",
+                      height: 7,
+                      borderRadius: 999,
+                      backgroundColor: mutedBg,
+                      overflow: "hidden",
+                      marginTop: 6,
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: `${Math.max(10, progress.percent)}%`,
+                        height: "100%",
+                        backgroundColor: colors.teal,
+                        borderRadius: 999,
+                      }}
+                    />
+                  </View>
+                )}
+              </View>
+            </View>
+          )}
+
+          {/* Continuity Bible compact bar */}
+          {comic && !generating && (
+            <Pressable
+              onPress={() => setBibleExpanded((v) => !v)}
+              style={{
+                backgroundColor: mutedBg,
+                borderRadius: 12,
+                paddingHorizontal: 14,
+                paddingVertical: 10,
+                borderWidth: 1,
+                borderColor: isNight ? "#3A3832" : "#DED5C5",
+                gap: 8,
+              }}
+            >
+              <View className="flex-row flex-wrap items-center justify-between gap-2">
+                <View className="flex-row items-center gap-2">
+                  <SparkleIcon size={13} color={colors.gold} />
+                  <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: ink, letterSpacing: 0.7 }}>
+                    CONTINUITY BIBLE · {comic.style.toUpperCase()}
+                  </Text>
+                </View>
+                <View className="flex-row items-center gap-1.5">
+                  {comic.continuity_bible.entities.map((ent) => (
+                    <View
+                      key={ent.name}
+                      className="flex-row items-center gap-1"
+                      style={{ backgroundColor: cardBg, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 }}
+                    >
+                      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: ent.palette_hex }} />
+                      <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: ink }}>
+                        {ent.name}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+              {bibleExpanded && (
+                <Text style={{ fontFamily: sansFont, fontSize: 12, color: muted }}>
+                  {comic.continuity_bible.summary}
+                </Text>
+              )}
+            </Pressable>
+          )}
+
+          {/* Dual Layout: Vertical Webtoon strip (< 768px) vs 2–3 panel Editorial Spread (>= 768px) */}
+          {comic && !generating && (
+            <View
+              style={{
+                flexDirection: columns === 1 ? "column" : "row",
+                flexWrap: columns === 1 ? "nowrap" : "wrap",
+                gap: columns === 1 ? 18 : 16,
+              }}
+            >
+              {comic.panels.map((panel, idx) => {
+                const isSelected = selectedPanelId === panel.panel_id;
+                const isSampleImg = panel.image_url.startsWith("sample://");
+
+                return (
+                  <Pressable
+                    key={panel.panel_id}
+                    onLayout={(e) => {
+                      panelOffsets.current[panel.panel_id] = e.nativeEvent.layout.y;
+                    }}
+                    onPress={() => selectPanel(panel)}
+                    style={{
+                      width:
+                        columns === 1
+                          ? "100%"
+                          : columns === 3
+                            ? "31.8%"
+                            : "48.6%",
+                      backgroundColor: cardBg,
+                      borderRadius: style === "webtoon" ? 12 : 16,
+                      borderWidth: isSelected ? 3 : 2,
+                      borderColor: isSelected ? colors.gold : border,
+                      overflow: "hidden",
+                    }}
+                  >
+                    {/* Panel Image + Key Insight Akshu shocked micro-badge */}
+                    <View style={{ position: "relative" }}>
+                      {isSampleImg ? (
+                        <ProceduralPanelArt panel={panel} style={comic.style} index={idx} />
+                      ) : (
+                        <Image
+                          source={{ uri: absoluteApiUrl(panel.image_url) }}
+                          style={{ width: "100%", aspectRatio: 4 / 3, backgroundColor: mutedBg }}
+                          resizeMode="cover"
+                        />
+                      )}
+
+                      {/* Panel index pill */}
+                      <View
+                        style={{
+                          position: "absolute",
+                          top: 10,
+                          left: 10,
+                          paddingHorizontal: 8,
+                          paddingVertical: 3,
+                          borderRadius: 6,
+                          backgroundColor: colors.ink,
+                        }}
+                      >
+                        <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: colors.surface }}>
+                          {idx + 1} · {panel.source_block_ids[0]}
+                        </Text>
+                      </View>
+
+                      {/* Key-insight marker with Akshu shocked micro-badge */}
+                      {panel.is_twist_or_key_insight && (
+                        <View
+                          className="flex-row items-center gap-1"
+                          style={{
+                            position: "absolute",
+                            top: 8,
+                            right: 8,
+                            paddingLeft: 4,
+                            paddingRight: 8,
+                            paddingVertical: 2,
+                            borderRadius: 999,
+                            backgroundColor: colors.terracotta,
+                            borderWidth: 1.5,
+                            borderColor: colors.gold,
+                          }}
+                        >
+                          <AkshuMascot state="shocked" size={26} animated={false} />
+                          <Text style={{ fontFamily: sansFont, fontSize: 9, fontWeight: "800", color: colors.surface, letterSpacing: 0.6 }}>
+                            KEY
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+
+                    {/* Crisp native typography caption box + selectable speech bubbles */}
+                    <View style={{ padding: 14, gap: 10 }}>
+                      <View
+                        style={{
+                          backgroundColor: isNight ? colors.nightBg : colors.parchment,
+                          borderRadius: 8,
+                          borderWidth: 1.25,
+                          borderColor: isNight ? "#3D3A33" : colors.ink,
+                          paddingHorizontal: 11,
+                          paddingVertical: 8,
+                        }}
+                      >
+                        <Text
+                          selectable
+                          style={{
+                            fontFamily: serifFont,
+                            fontSize: 14,
+                            lineHeight: Math.round(14 * lineHeights.indic),
+                            color: ink,
+                          }}
+                        >
+                          {panel.caption}
+                        </Text>
+                      </View>
+
+                      {panel.dialogue.map((line, dIdx) => (
+                        <View
+                          key={`${panel.panel_id}_d${dIdx}`}
+                          style={{
+                            alignSelf: line.speaker.toLowerCase() === "guide" ? "flex-end" : "flex-start",
+                            maxWidth: "90%",
+                            backgroundColor:
+                              line.speaker.toLowerCase() === "guide"
+                                ? colors.teal
+                                : isNight
+                                  ? "#2A2720"
+                                  : colors.surface,
+                            borderRadius: 14,
+                            borderWidth: 1.25,
+                            borderColor:
+                              line.speaker.toLowerCase() === "guide" ? colors.tealDark : border,
+                            paddingHorizontal: 11,
+                            paddingVertical: 7,
+                            gap: 2,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontFamily: sansFont,
+                              fontSize: 9,
+                              fontWeight: "800",
+                              letterSpacing: 0.8,
+                              color:
+                                line.speaker.toLowerCase() === "guide"
+                                  ? colors.gold
+                                  : colors.terracotta,
+                            }}
+                          >
+                            {line.speaker.toUpperCase()}
+                          </Text>
+                          <Text
+                            selectable
+                            style={{
+                              fontFamily: sansFont,
+                              fontSize: 13,
+                              lineHeight: 19,
+                              color: line.speaker.toLowerCase() === "guide" ? colors.surface : ink,
+                            }}
+                          >
+                            {line.line}
+                          </Text>
+                        </View>
+                      ))}
+
+                      <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: colors.teal }}>
+                        Tap panel for verbatim source proof →
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+        </View>
+      </ScrollView>
+
+      {/* Web / Tablet Right-Side Provenance Drawer */}
+      {isWide && proofPanel && (
+        <View
+          style={{
+            width: 360,
+            borderLeftWidth: 1,
+            borderLeftColor: isNight ? "#3A3832" : "#DED5C5",
+          }}
+        >
+          {renderProofDrawerContent(proofPanel)}
+        </View>
+      )}
+
+      {/* Mobile Bottom-Sheet Provenance Modal */}
+      {!isWide && (
+        <Modal
+          visible={proofPanel !== null}
+          transparent
+          animationType="slide"
+          onRequestClose={() => setProofPanel(null)}
+        >
+          <View style={{ flex: 1, backgroundColor: "rgba(26,25,22,0.45)", justifyContent: "flex-end" }}>
+            <View
+              style={{
+                height: "70%",
+                borderTopLeftRadius: 24,
+                borderTopRightRadius: 24,
+                overflow: "hidden",
+              }}
+            >
+              {proofPanel && renderProofDrawerContent(proofPanel)}
+            </View>
+          </View>
+        </Modal>
+      )}
+    </View>
+  );
+}
