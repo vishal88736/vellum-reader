@@ -21,8 +21,10 @@ __pycache__
 .env.*.local
 !.env.example
 
-# Workspace artifacts
+# Workspace artifacts & local media
 .agents/
 screenshot-*.png
+apps/video/
+video/
 data/
 apps/api/data/

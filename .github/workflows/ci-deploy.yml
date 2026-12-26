@@ -1,0 +1,182 @@
+name: CI & Auto-Deploy
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: akshara-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-js:
+    name: JS/TS Checks & Expo Web Export
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared packages
+        run: |
+          pnpm --filter @akshara/tokens build
+          pnpm --filter @akshara/schema build
+
+      - name: Typecheck, lint, and test JS/TS workspaces
+        run: pnpm turbo typecheck lint test --filter=!@akshara/api
+
+      - name: Export Expo Web static bundle
+        working-directory: apps/app
+        env:
+          EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'http://localhost:8000' }}
+        run: npx expo export --platform web --output-dir dist
+
+  test-api:
+    name: FastAPI Tests & Docker Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies
+        working-directory: apps/api
+        run: uv sync --extra dev
+
+      - name: Bytecode check & pytest
+        working-directory: apps/api
+        run: |
+          uv run python -m compileall -q src schemas services core providers scripts tests
+          uv run pytest -v tests
+
+      - name: Validate Docker image build
+        run: docker build -t akshara-api:ci ./apps/api
+
+  deploy-api-aws:
+    name: Build & Deploy API to AWS
+    needs: [test-api]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ECR_REPOSITORY: ${{ vars.AWS_ECR_REPOSITORY }}
+      AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+      APP_RUNNER_SERVICE_ARN: ${{ vars.AWS_APP_RUNNER_SERVICE_ARN }}
+      ECS_CLUSTER: ${{ vars.AWS_ECS_CLUSTER }}
+      ECS_SERVICE: ${{ vars.AWS_ECS_SERVICE }}
+      API_PUBLIC_URL: ${{ vars.API_PUBLIC_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check AWS deploy configuration
+        id: check
+        run: |
+          if [ -z "$AWS_ROLE_ARN" ] || [ -z "$AWS_REGION" ] || [ -z "$ECR_REPOSITORY" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping AWS deploy: set secrets.AWS_ROLE_ARN, vars.AWS_REGION, and vars.AWS_ECR_REPOSITORY to enable."
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure AWS credentials (OIDC)
+        if: steps.check.outputs.enabled == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        if: steps.check.outputs.enabled == 'true'
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image to ECR
+        if: steps.check.outputs.enabled == 'true'
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -t "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" -t "$REGISTRY/$ECR_REPOSITORY:latest" ./apps/api
+          docker push "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          docker push "$REGISTRY/$ECR_REPOSITORY:latest"
+
+      - name: Trigger App Runner or ECS rollout
+        if: steps.check.outputs.enabled == 'true'
+        run: |
+          if [ -n "$APP_RUNNER_SERVICE_ARN" ]; then
+            aws apprunner start-deployment --service-arn "$APP_RUNNER_SERVICE_ARN"
+          elif [ -n "$ECS_CLUSTER" ] && [ -n "$ECS_SERVICE" ]; then
+            aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" --force-new-deployment
+          else
+            echo "Image pushed to ECR. Set vars.AWS_APP_RUNNER_SERVICE_ARN or vars.AWS_ECS_CLUSTER + vars.AWS_ECS_SERVICE for automatic rollout."
+          fi
+
+      - name: Post-deploy strict live smoke check
+        if: steps.check.outputs.enabled == 'true' && vars.API_PUBLIC_URL != ''
+        run: |
+          pip install --quiet httpx pymupdf
+          python apps/api/scripts/live_smoke.py --base-url "$API_PUBLIC_URL" --strict-live
+
+  deploy-web-expo:
+    name: Deploy Expo Web
+    needs: [test-js]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Expo deploy token
+        id: check
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping Expo Hosting deploy: set secrets.EXPO_TOKEN to enable automatic web deploys on push to main."
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: pnpm/action-setup@v4
+        if: steps.check.outputs.enabled == 'true'
+        with:
+          version: 11.25.0
+
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.enabled == 'true'
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install and build web bundle
+        if: steps.check.outputs.enabled == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @akshara/tokens build
+          pnpm --filter @akshara/schema build
+          pnpm --filter @akshara/app exec npx expo export --platform web --output-dir dist
+
+      - name: Deploy to Expo Hosting
+        if: steps.check.outputs.enabled == 'true'
+        working-directory: apps/app
+        run: npx eas-cli deploy --non-interactive --prod

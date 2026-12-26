@@ -2,19 +2,38 @@
 
 **Turn dense books, multi-column research papers, and Indic scans into calm, verifiable reading, grounded comics, and interactive audio — synced across Web, iOS, and Android.**
 
-Every reflowed paragraph, decoded formula, comic panel, translation, and spoken sentence carries a deterministic block ID (`ch01_p004`) and normalized bounding box back to the original page.
+- **Live Demo URL:** `https://akshara.expo.app` _(placeholder — replace after `eas deploy`)_
+- **Demo Video:** `https://youtu.be/YOUR_DEMO_VIDEO_ID` _(placeholder)_
+
+Every reflowed paragraph, decoded formula, comic panel, translation, and spoken sentence carries a deterministic block ID (`ch01_p004`) and normalized bounding box (`bbox`) back to the original page.
 
 ---
 
-## Features
+## Core Workflow (`Read · Comic · Listen`)
 
-- **Layout-Aware Reflow Reader** — Multi-column PDF parsing via PyMuPDF recursive XY-cut sorting (strips repeating headers/footers/page numbers, merges hyphenated line breaks while preserving compounds and Indic joiners), EPUB chapter extraction, and OCR adapter fallback for scanned PDFs/images.
-- **Decode Formula & Original Page Peek** — Tap any equation block for a plain-language symbol breakdown grounded in surrounding context; tap **Peek Original Page** to view the source page with an `#E8B655` ochre gold bounding box highlighting the active block.
-- **Indic-First & Bilingual Reading** — Devanagari-safe `1.75×` line-height clearing matras, chandrabindu, and anusvara. Tap any word or sentence for an inline bilingual translation popover and one-tap **Save to Vault**.
-- **Grounded Book/Paper-to-Comic** — Two-stage pipeline (continuity-locked script planner → parallel text-free WebP panel rendering) across `editorial_ink`, `webtoon`, and `whiteboard` styles. Speech bubbles render as crisp native typography (never baked into image pixels). Tap any panel to open **Panel-to-Proof** showing the exact verbatim source block and page citation.
-- **Voice Stage & Ask Akshu** — Two audio modes per chapter (`verbatim` sentence-synced narration and 2-host `podcast` breakdown) with live amplitude-driven waveforms and a persistent cross-tab Mini-Player. **Ask Akshu** answers questions grounded strictly in the current document with clickable block citations.
-- **Vocabulary Vault (SRS) & Offline Sync** — SM-2/FSRS spaced-repetition scheduling computes a live **Memory Restored %** score with a 2-minute review flow (tap/swipe on mobile; `Space` + `1–4` on web), cross-book full-text search, **Markdown export** grouped by book and chapter, and per-document **Offline Commute Pack** caching.
-- **Akshu v2.0 Mascot (`@akshara/akshu`)** — Cross-platform flat-vector SVG mascot with 6 expression states (`idle`, `reading`, `thinking`, `shocked`, `speaking`, `celebrating`) driven identically on iOS, Android, and Web.
+- **Today & Library (`apps/app/app/(tabs)/`):** Real rolling 7-day Reading Diary backed by durable client persistence (`localStorage` on Web, `expo-sqlite` KV on Native), searchable multi-format Library (`PDF`, `EPUB`, `Scan`, `Offline`), drag-and-drop upload, and live ingestion polling with Akshu in `thinking` mode.
+- **Reflow Reader (`Read`):** Single-column Indic-safe (`1.75×` line-height) reading stream with Focus Beam, AA typography/theme sheet (Parchment / Light / Ink Night), **Decode Formula** bottom sheet, **Peek Original Page** (`#E8B655` gold `bbox` overlay), and inline **Bilingual Tap-to-Translate**.
+- **Grounded Comic (`Comic`):** Continuity-locked script planner → parallel text-free WebP panel rendering (`editorial_ink`, `webtoon`, `whiteboard`). Speech bubbles render as crisp native text; tap any panel for **Panel-to-Proof** verbatim block provenance.
+- **Interactive Voice Stage (`Listen`):** Async `verbatim` narration and 2-host `podcast` synthesis with monotonic sentence alignment, persistent Mini-Player, live amplitude-driven **Akshu v2.0** animations, and tap-to-record **Ask Akshu** Q&A grounded strictly in the current document.
+- **Vault SRS & Offline Commute Pack:** SM-2/FSRS spaced-repetition scheduling computing a live **Memory Restored %**, 2-minute card review (`Space` + `1–4` on Web), Markdown export grouped by chapter, and local offline document caching.
+- **Honest Fallback Signaling:** A subtle warm-gold `Fallback mode` chip appears whenever the backend returns `fallback_used: true` so offline/mock output is never silently misrepresented as a live API call.
+
+---
+
+## Sarvam AI Integration Table
+
+All AI capabilities route through strict async `Protocol` interfaces in `apps/api/providers/` (`ProviderRegistry` in [router.py](apps/api/providers/router.py)), selected via `AKSHARA_PROVIDER_MODE=mock|live`.
+
+| Sarvam Product / Model | Endpoint | Wired Backend File(s) | User-Facing Feature |
+| --- | --- | --- | --- |
+| **`sarvam-105b`** | `POST /v1/chat/completions` (`reasoning_effort: None`) | [sarvam.py](apps/api/providers/sarvam.py), [comic.py](apps/api/services/comic.py), [voice.py](apps/api/services/voice.py), [documents.py](apps/api/src/akshara_api/routes/documents.py) | Comic script planner, grounded **Ask Akshu** Q&A, and **Decode Formula** symbol explanations |
+| **`bulbul:v4-flash`** | `POST /text-to-speech` (persona speaker IDs) | [sarvam.py](apps/api/providers/sarvam.py), [voice.py](apps/api/services/voice.py) | Async chapter narration (`verbatim`), 2-host `podcast`, Hinglish code-mix, and spoken Akshu replies |
+| **`saaras:v4`** | `POST /speech-to-text` (`mode="codemix"` / `"transcribe"`) | [sarvam.py](apps/api/providers/sarvam.py), [routes/voice.py](apps/api/src/akshara_api/routes/voice.py) | Live microphone capture in **Ask Akshu** (`Web MediaRecorder` / `expo-audio`) |
+| **`sarvam-translate:v1`** | `POST /translate` | [sarvam.py](apps/api/providers/sarvam.py), [documents.py](apps/api/src/akshara_api/routes/documents.py) | Inline **Bilingual Tap-to-Translate** popover across Indic languages and English |
+| **Sarvam Vision (Doc AI)** | `POST /doc-ai/v1/job/parse` (`output_format="json"`) | [sarvam.py](apps/api/providers/sarvam.py), [ocr.py](apps/api/services/ocr.py) | Multilingual OCR fallback for scanned PDFs and photographed pages |
+| **`embeddinggemma-2`** | `POST /v2/embeddings` (task prefixes, 768-d) | [sarvam.py](apps/api/providers/sarvam.py), [voice.py](apps/api/services/voice.py) | Document-scoped semantic retrieval (SQLite cosine default, optional `pgvector`) |
+
+Global non-Indic fallbacks (`IMAGE_PROVIDER=flux|fal|gemini`, `TTS_GLOBAL_PROVIDER=cartesia|elevenlabs|bulbul`, `STT_PROVIDER=sarvam|groq`, `LLM_PROVIDER=sarvam|gemini|groq`) are wired cleanly in [router.py](apps/api/providers/router.py).
 
 ---
 
@@ -22,66 +41,173 @@ Every reflowed paragraph, decoded formula, comic panel, translation, and spoken 
 
 ```mermaid
 flowchart LR
-  subgraph Client["apps/app (Expo SDK 58 + Router)"]
-    UI["Library · Reader · Comic · Listen · Vault"]
-    Store["Zustand Store (activeBlockId sync)"]
-    Offline["Offline Cache (SQLite / FS / Web fallback)"]
+  subgraph Client["apps/app (Expo SDK 58 · Web / iOS / Android)"]
+    Tabs["Today · Library · Audio · Vault"]
+    Doc["Unified Reader (Read · Comic · Listen)"]
+    Persist["Zustand persist (localStorage / expo-sqlite)"]
   end
 
   subgraph Shared["packages/*"]
     Tokens["@akshara/tokens"]
     Schema["@akshara/schema (Zod + SRS)"]
-    Akshu["@akshara/akshu (SVG + Reanimated)"]
-    Audio["@akshara/audio (expo-audio / Web Audio)"]
+    Akshu["@akshara/akshu (6-state SVG)"]
+    Audio["@akshara/audio"]
   end
 
-  subgraph Backend["apps/api (FastAPI + Pydantic v2)"]
-    Routes["REST Routes (/v1/documents/*)"]
-    Services["Ingest · Comic · Voice · Store"]
-    Router["Provider Router (Indic + Global)"]
-  end
-
-  subgraph Providers["Pluggable AI Providers"]
-    Mock["Mock (default, $0)"]
-    Live["Gemini · Groq · Sarvam · Flux · Cartesia · ElevenLabs"]
+  subgraph API["apps/api (FastAPI + Pydantic v2)"]
+    Routes["/v1/health/providers · /v1/documents/*"]
+    Services["Ingest · OCR · Comic · Voice · Store"]
+    Registry["ProviderRegistry (mock | live)"]
   end
 
   Client --> Shared
-  UI <--> Routes
+  Tabs --> Routes
+  Doc --> Routes
   Routes --> Services
-  Services --> Router
-  Router --> Mock
-  Router --> Live
-  Services --> DB[("SQLite WAL + Optional pgvector")]
+  Services --> Registry
+  Services --> Store[("SQLite WAL + Optional pgvector")]
 ```
 
 ---
 
-## Monorepo Structure
+## Quickstart (Local Dev)
 
-```text
-.
-├── apps/
-│   ├── api/                 # FastAPI backend, ingestion, comic, voice, provider abstraction
-│   │   ├── core/            # ProviderSettings (pydantic-settings)
-│   │   ├── providers/       # Async Protocol interfaces, Gemini/Groq/Sarvam/Flux/Mock adapters, router
-│   │   ├── schemas/         # Strict Pydantic v2 DocumentIR, Comic, and Voice models
-│   │   ├── services/        # ingest.py, ocr.py, comic.py, voice.py, store.py
-│   │   ├── src/akshara_api/ # FastAPI entrypoint, config, REST route modules
-│   │   └── tests/           # pytest suite (40+ tests covering ingest, comic, voice, providers)
-│   └── app/                 # Expo SDK 58 app (iOS, Android, Web via Metro + NativeWind v4)
-│       ├── app/             # Expo Router: (tabs)/, doc/[id].tsx, dev/akshu.tsx
-│       ├── components/      # reader/, comic/, audio/, MilestoneSheet, OfflineBanner
-│       ├── lib/             # API client, offline sample data, Zustand store, formula decoder
-│       └── services/        # offlineCache.ts
-├── packages/
-│   ├── tokens/              # Locked editorial palette, night theme, typography, Tailwind preset
-│   ├── schema/              # Strict Zod schemas matching backend Pydantic models + SRS math
-│   ├── akshu/               # <AkshuMascot /> component (6 v2.0 expressions)
-│   └── audio/               # Cross-platform audio playback & amplitude tracking hook
-├── pnpm-workspace.yaml
-└── turbo.json
+Prerequisites: **Node.js >= 20**, **pnpm 11.25.0**, **Python >= 3.11**, **[uv](https://docs.astral.sh/uv/)**.
+
+```bash
+# 1. Install JS dependencies (hoisted via pnpm-workspace.yaml for Expo & Metro)
+pnpm install
+
+# 2. Configure API environment (defaults to zero-cost deterministic mock mode)
+cp apps/api/.env.example apps/api/.env
+
+# 3. Install Python dependencies (add `--extra pg` for optional pgvector support)
+cd apps/api && uv sync --extra dev && cd ../..
+
+# 4. Build shared packages
+pnpm --filter @akshara/tokens build && pnpm --filter @akshara/schema build
 ```
+
+Run in separate terminals:
+
+```bash
+# Terminal 1 — FastAPI backend (http://localhost:8000, docs at /docs)
+pnpm dev:api
+
+# Terminal 2 — Expo Web
+pnpm dev:web
+
+# Terminal 2 (alt) — Expo Dev Server for iOS / Android
+pnpm dev:app
+```
+
+To switch to live AI APIs, edit `apps/api/.env` with `AKSHARA_PROVIDER_MODE=live` and your provider keys (`SARVAM_API_KEY`, `BFL_API_KEY` or `FAL_KEY`, `CARTESIA_API_KEY` or `ELEVENLABS_API_KEY`, `GROQ_API_KEY`), then inspect:
+
+```bash
+curl http://localhost:8000/v1/health/providers
+```
+
+---
+
+## Live Smoke Test Suite
+
+Run the standalone end-to-end smoke runner against any running backend (uploads a generated multi-paragraph PDF with an attention equation, verifies ingestion/WebP preview, translation, formula decode, comic provenance, async audio job polling, STT transcribe, and grounded Ask Akshu Q&A):
+
+```bash
+# Against local mock-mode backend
+apps/api/.venv/bin/python apps/api/scripts/live_smoke.py --base-url http://localhost:8000
+
+# Strict check against live keys (fails if any warning or fallback_used=true occurs)
+apps/api/.venv/bin/python apps/api/scripts/live_smoke.py --base-url http://localhost:8000 --strict-live
+```
+
+---
+
+## Deployment Runbook
+
+### 1. Backend Container (`Docker Compose`)
+
+```bash
+# Default API service with SQLite + persistent ./data volume
+docker compose up --build -d
+
+# Optional: include Postgres + pgvector service
+INSTALL_PG=true docker compose --profile pg up --build -d
+```
+
+Set `CORS_ORIGINS` (comma-separated, e.g. `https://akshara.expo.app,http://localhost:8081`) and `AKSHARA_PROVIDER_MODE=live` in `apps/api/.env`. `*.expo.app` preview/production origins are allowed by default via `DEFAULT_DEV_ORIGIN_REGEX`.
+
+### 2. Web Hosting (`eas deploy`)
+
+```bash
+cd apps/app
+EXPO_PUBLIC_API_URL=https://api.akshara.app npx expo export --platform web --output-dir dist
+npx eas-cli deploy --prod
+```
+
+Automated CI workflow lives in [apps/app/.eas/workflows/deploy-web.yml](apps/app/.eas/workflows/deploy-web.yml).
+
+### 3. Mobile Preview & Production (`EAS Build`)
+
+```bash
+cd apps/app
+
+# Internal Android APK + iOS simulator build
+npx eas-cli build --platform android --profile preview
+npx eas-cli build --platform ios --profile preview
+
+# Store-ready production builds
+npx eas-cli build --platform all --profile production
+```
+
+Build profiles are configured in [apps/app/eas.json](apps/app/eas.json) and [apps/app/app.config.ts](apps/app/app.config.ts) (`com.akshara.app`, scheme `akshara`, splash `#FAF6EE`).
+
+### 4. Automatic CI/CD on Push to `main` (GitHub Actions)
+
+[.github/workflows/ci-deploy.yml](.github/workflows/ci-deploy.yml) runs JS/TS checks, Expo Web export, FastAPI `pytest`, and Docker image validation on every push and PR to `main`, then auto-deploys once these repo settings are configured in **GitHub → Settings → Secrets and variables → Actions**:
+
+- **AWS Backend auto-deploy (ECR → App Runner or ECS):**
+  - Secret: `AWS_ROLE_ARN` (IAM role trusting GitHub OIDC)
+  - Variables: `AWS_REGION`, `AWS_ECR_REPOSITORY`, plus either `AWS_APP_RUNNER_SERVICE_ARN` or `AWS_ECS_CLUSTER` + `AWS_ECS_SERVICE`
+  - Optional variable: `API_PUBLIC_URL` (runs `live_smoke.py --strict-live` after rollout)
+- **Expo Web auto-deploy:**
+  - Secret: `EXPO_TOKEN`
+  - Variable: `EXPO_PUBLIC_API_URL` (e.g. `https://api.akshara.app`)
+
+---
+
+## Verification
+
+```bash
+# JS/TS workspaces
+pnpm --config.verify-deps-before-run=false turbo typecheck lint test --filter=!@akshara/api
+
+# Backend pytest suite (47 tests in zero-cost mock mode)
+apps/api/.venv/bin/pytest -v apps/api/tests
+
+# Expo Web static export
+cd apps/app && npx expo export --platform web --output-dir dist
+```
+
+---
+
+## Key REST Endpoints
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/health` | Service health check |
+| `GET` | `/v1/health/providers` | Active provider mode, key presence booleans, and config warnings |
+| `POST` | `/v1/documents/upload` | Upload PDF, EPUB, scan, or URL (`202 Accepted`) |
+| `GET` | `/v1/documents` | Library list with reading progress |
+| `GET` | `/v1/documents/{id}/status` | Live ingestion stage & progress |
+| `GET` | `/v1/documents/{id}/blocks?chapter=0` | Paginated `ContentBlock[]` |
+| `GET` | `/v1/documents/{id}/page/{page_num}` | Original page metadata + normalized `bbox` list |
+| `POST` | `/v1/documents/{id}/translate-block` | Bilingual translation via `sarvam-translate:v1` |
+| `POST` | `/v1/documents/{id}/blocks/{block_id}/decode` | Grounded formula decode via `sarvam-105b` |
+| `POST` / `GET` | `/v1/documents/{id}/chapters/{ch}/comic` | Async comic generation & polling (`ComicJobResponse`) |
+| `POST` / `GET` | `/v1/documents/{id}/chapters/{ch}/audio` | Async audio generation (`202`) & polling (`ChapterAudioJobResponse`) |
+| `POST` | `/v1/documents/{id}/transcribe` | Multipart audio transcription (`saaras:v4` / Groq fallback) |
+| `POST` | `/v1/documents/{id}/ask` | Grounded **Ask Akshu** Q&A with cited `block_id`s & spoken audio |
 
 ---
 
@@ -89,145 +215,7 @@ flowchart LR
 
 | Role | Token | Hex |
 | --- | --- | --- |
-| Primary background | `parchment` | `#FAF6EE` |
-| Elevated surface | `surface` | `#FFFDF9` |
-| Secondary card surface | `cardBg` | `#F3EDE2` |
-| Primary ink | `ink` | `#1A1916` |
-| Muted ink | `mutedInk` | `#6B665E` |
-| Primary accent | `teal` / `tealDark` | `#1D4D4F` / `#143739` |
-| Highlight accent | `terracotta` | `#C85A32` |
-| Proof / focus accent | `gold` | `#E8B655` |
-| Soft accent | `blush` | `#F2B8A2` |
-| Reader-only night mode | `nightBg` / `nightSurface` / `nightInk` | `#161614` / `#1F1E1B` / `#EAE4D7` |
-
-- **Typography:** Editorial serif (`Newsreader` / `Source Serif 4` / `Noto Serif Devanagari` / `Georgia`) for headings and long-form reading; clean sans (`Inter` / `Noto Sans Devanagari`) for UI labels and badges; locked **`1.75×` line-height** for Indic and reading text.
-
----
-
-## Prerequisites
-
-- **Node.js** `>= 20`
-- **pnpm** `11.25.0` (configured via `packageManager` in root `package.json`)
-- **Python** `>= 3.11` and **[uv](https://docs.astral.sh/uv/)** (for `apps/api`)
-
----
-
-## Getting Started
-
-```bash
-# 1. Install JavaScript monorepo dependencies
-pnpm install
-
-# 2. Configure API environment (defaults to zero-cost deterministic mock mode)
-cp apps/api/.env.example apps/api/.env
-
-# 3. Install Python backend dependencies (including dev/test tools)
-cd apps/api && uv sync --extra dev && cd ../..
-
-# 4. Build shared packages
-pnpm build
-```
-
-> **Note:** On `pnpm` v11, workspace hoisting settings (`nodeLinker: hoisted`, `autoInstallPeers: true`, `strictPeerDependencies: false`) live in `pnpm-workspace.yaml` so Expo SDK 58, Metro, and NativeWind v4 resolve cleanly.
-
----
-
-## Running Locally
-
-```bash
-# Start FastAPI backend on http://localhost:8000
-pnpm dev:api
-
-# Start Expo app (press w for web, i for iOS, a for Android)
-pnpm dev:app
-
-# Or launch Web directly
-pnpm dev:web
-```
-
-### App Routes
-
-| Route | Purpose |
-| --- | --- |
-| `/` | Library screen — dropzone/file-picker, upload progress, book-spine cards, offline toggle |
-| `/reader` | Active Reflow Reader tab shortcut |
-| `/audio` | Active Voice Stage tab shortcut |
-| `/vault` | Vocabulary & Concept Vault — live Memory Restored %, SRS review modal, search, Markdown export |
-| `/doc/[id]` | Unified reader container with `Read · Comic · Listen` mode pill synced via `activeBlockId` |
-| `/dev/akshu` | Mascot workbench — all 6 states, live `speakingLevel` slider, night toggle, `32/64/128/200px` checks |
-
-### Keyboard Shortcuts (Web)
-
-- **Comic spread:** Arrow keys to navigate panels, `Enter` to open Panel-to-Proof, `Esc` to close.
-- **Vault SRS review:** `Space` to flip card, `1–4` to rate (`Again`, `Hard`, `Good`, `Easy`).
-
-The app also includes curated offline sample documents (`sample_attention` and `sample_akshara_sanskrit`) so every mode can be explored even when the backend is stopped.
-
----
-
-## Provider Abstraction & Environment Config
-
-All AI integrations in `apps/api/providers/` sit behind strict async `Protocol` interfaces (`LLMProvider`, `VisionOCRProvider`, `ImageProvider`, `TTSProvider`, `STTProvider`, `EmbeddingProvider`) and are selected via `apps/api/.env`.
-
-| Variable | Values / Default | Purpose |
-| --- | --- | --- |
-| `AKSHARA_ENV` | `development` | Runtime environment |
-| `AKSHARA_CORS_ORIGINS` | JSON array of localhost dev origins | Allowed CORS origins |
-| `AKSHARA_PROVIDER_MODE` | `mock` (default) \| `live` | Global switch between deterministic zero-cost mocks and live APIs |
-| `LLM_PROVIDER` | `gemini` \| `groq` \| `mock` | Structured JSON planning, translation, and Q&A |
-| `IMAGE_PROVIDER` | `flux` \| `gemini` \| `mock` | Comic panel generation (enforces no-text / no-watermark constraint) |
-| `TTS_INDIC_PROVIDER` | `sarvam` \| `mock` | TTS for Indic languages (`hi`, `bn`, `ta`, `te`, `mr`, `gu`, `kn`, `ml`, `pa`, `or`, `sa`, `hi-en`) |
-| `TTS_GLOBAL_PROVIDER` | `cartesia` \| `elevenlabs` \| `mock` | Fallback TTS for non-Indic languages |
-| `STT_PROVIDER` | `sarvam` \| `groq` \| `mock` | Speech-to-text routing (Indic auto-routed to Sarvam) |
-| `GEMINI_API_KEY`, `GROQ_API_KEY`, `SARVAM_API_KEY`, `FLUX_API_KEY`, `CARTESIA_API_KEY`, `ELEVENLABS_API_KEY` | Optional | Live provider credentials (blank in `mock` mode) |
-| `AKSHARA_PGVECTOR_DSN` | Optional | Postgres + `pgvector` DSN for document-scoped semantic retrieval |
-
----
-
-## REST API Reference
-
-Base URL: `http://localhost:8000` (interactive docs at `/docs` when running).
-
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `GET` | `/health` | Service health check |
-| `POST` | `/v1/documents/upload` | Upload PDF, EPUB, image, or URL (`202 Accepted`, queues ingestion job) |
-| `GET` | `/v1/documents` | List library documents with reading progress |
-| `GET` | `/v1/documents/{document_id}/status` | Live ingestion stage (`parsing_layout`, `cleaning_blocks`, `ready`, `failed`) |
-| `GET` | `/v1/documents/{document_id}/blocks` | Paginated `ContentBlock[]` (supports `?chapter=0`) |
-| `GET` | `/v1/documents/{document_id}/page/{page_num}` | Page metadata and normalized block bounding boxes |
-| `GET` | `/v1/documents/{document_id}/page/{page_num}/image` | Rendered original page WebP preview |
-| `GET` | `/v1/documents/{document_id}/figures/{filename}` | Extracted figure image asset |
-| `POST` | `/v1/documents/{document_id}/translate-block` | Translate a block or selected phrase into the target language |
-| `POST` | `/v1/documents/{document_id}/chapters/{chapter_index}/comic` | Queue comic chapter generation (`style`, `target_language`) |
-| `GET` | `/v1/documents/{document_id}/chapters/{chapter_index}/comic` | Fetch `ComicChapter` and generation progress |
-| `GET` | `/v1/documents/{document_id}/chapters/{chapter_index}/comic/panels/{filename}` | Serve generated comic panel WebP |
-| `POST` | `/v1/documents/{document_id}/chapters/{chapter_index}/audio` | Generate `verbatim` or `podcast` chapter audio with alignment manifest |
-| `GET` | `/v1/documents/{document_id}/chapters/{chapter_index}/audio` | Retrieve chapter audio metadata and sentence timestamps |
-| `GET` | `/v1/documents/{document_id}/audio/{filename}` | Stream generated audio file |
-| `POST` | `/v1/documents/{document_id}/ask` | Grounded document-scoped **Ask Akshu** Q&A with cited `block_id`s |
-
----
-
-## Verification & Testing
-
-```bash
-# Workspace build, typecheck, lint, and tests
-pnpm build
-pnpm typecheck
-pnpm lint
-pnpm test
-
-# Backend pytest suite directly
-cd apps/api && uv run pytest -v
-```
-
-If `pnpm` attempts unwanted optional-binary downloads when running scripts, pass `--config.verify-deps-before-run=false` (for example: `pnpm --config.verify-deps-before-run=false turbo typecheck lint test`).
-
----
-
-## Notes & Current Status
-
-- Default backend mode (`AKSHARA_PROVIDER_MODE=mock`) uses local SQLite WAL storage and deterministic mock adapters so development and CI require zero paid API keys.
-- Live external AI providers, Postgres + `pgvector` retrieval, and native iOS/Android simulator builds require configuring your own API keys, DSN, and native toolchains.
-- `expo-sqlite`, `expo-file-system`, and `expo-network` are listed in `apps/app/package.json` and lazily loaded on native with `localStorage`/in-memory fallbacks on web; run `pnpm install` when locking updated native resolutions.
+| Parchment / Surface / Card | `parchment` / `surface` / `cardBg` | `#FAF6EE` / `#FFFDF9` / `#F3EDE2` |
+| Ink / Muted Ink | `ink` / `mutedInk` | `#1A1916` / `#6B665E` |
+| Brand Accents | `teal` / `terracotta` / `gold` / `blush` | `#1D4D4F` / `#C85A32` / `#E8B655` / `#F2B8A2` |
+| Reader Night Mode | `nightBg` / `nightSurface` / `nightInk` | `#161614` / `#1F1E1B` / `#EAE4D7` |
