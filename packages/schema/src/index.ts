@@ -14,17 +14,23 @@ export {
   AskAkshuRequestSchema,
   AskAkshuResponseSchema,
   AudioAlignmentEntrySchema,
+  AudioJobStatusSchema,
   AudioModeSchema,
+  ChapterAudioJobResponseSchema,
   ChapterAudioResponseSchema,
   GenerateAudioRequestSchema,
+  TranscribeResponseSchema,
 } from "./voice";
 export type {
   AskAkshuRequest,
   AskAkshuResponse,
   AudioAlignmentEntry,
+  AudioJobStatus,
   AudioMode,
+  ChapterAudioJobResponse,
   ChapterAudioResponse,
   GenerateAudioRequest,
+  TranscribeResponse,
 } from "./voice";
 export {
   ComicChapterSchema,
@@ -50,6 +56,7 @@ export type {
 } from "./comic";
 export {
   BBoxSchema,
+  BlockDecodeResponseSchema,
   BlocksPageResponseSchema,
   ContentBlockSchema,
   ContentBlockTypeSchema,
@@ -58,9 +65,11 @@ export {
   DocumentStatusResponseSchema,
   DocumentStatusSchema,
   DocumentSummarySchema,
+  FormulaSymbolSchema,
   PagePreviewBlockSchema,
   PagePreviewResponseSchema,
   ProcessingStageSchema,
+  ProviderHealthResponseSchema,
   SourceTypeSchema,
   TranslateBlockRequestSchema,
   TranslateBlockResponseSchema,
@@ -68,6 +77,7 @@ export {
 } from "./document";
 export type {
   BBox,
+  BlockDecodeResponse,
   BlocksPageResponse,
   ContentBlock,
   ContentBlockType,
@@ -76,9 +86,11 @@ export type {
   DocumentStatus,
   DocumentStatusResponse,
   DocumentSummary,
+  FormulaSymbol,
   PagePreviewBlock,
   PagePreviewResponse,
   ProcessingStage,
+  ProviderHealthResponse,
   SourceType,
   TranslateBlockRequest,
   TranslateBlockResponse,

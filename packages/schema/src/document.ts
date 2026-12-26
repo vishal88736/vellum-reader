@@ -168,7 +168,43 @@ export const TranslateBlockResponseSchema = z
     source_language: z.string(),
     target_language: z.string(),
     provider: z.enum(["sarvam-translate", "offline-fallback"]),
+    fallback_used: z.boolean().optional(),
     note: z.string().nullable().default(null),
   })
   .strict();
 export type TranslateBlockResponse = z.infer<typeof TranslateBlockResponseSchema>;
+
+export const FormulaSymbolSchema = z
+  .object({
+    symbol: z.string().min(1).max(64),
+    meaning: z.string().min(1).max(400),
+    source: z.enum(["context", "glossary", "llm"]).default("context"),
+  })
+  .strict();
+export type FormulaSymbol = z.infer<typeof FormulaSymbolSchema>;
+
+export const BlockDecodeResponseSchema = z
+  .object({
+    document_id: z.string().min(1),
+    block_id: z.string().regex(BLOCK_ID_RE),
+    equation: z.string().min(1),
+    summary: z.string().min(1),
+    symbols: z.array(FormulaSymbolSchema).min(1),
+    provider: z.string().min(1),
+    fallback_used: z.boolean().optional(),
+  })
+  .strict();
+export type BlockDecodeResponse = z.infer<typeof BlockDecodeResponseSchema>;
+
+export const ProviderHealthResponseSchema = z
+  .object({
+    provider_mode: z.enum(["mock", "live"]),
+    sarvam_configured: z.boolean(),
+    image_provider: z.string().min(1),
+    tts_indic: z.string().min(1),
+    stt_indic: z.string().min(1),
+    ocr_provider: z.string().min(1),
+    warnings: z.array(z.string()).default([]),
+  })
+  .strict();
+export type ProviderHealthResponse = z.infer<typeof ProviderHealthResponseSchema>;

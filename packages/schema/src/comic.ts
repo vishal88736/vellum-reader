@@ -63,6 +63,7 @@ export const ComicChapterSchema = z
     target_language: z.string().min(2).max(16),
     continuity_bible: ContinuityBibleSchema,
     panels: z.array(ComicPanelSchema).min(1),
+    fallback_used: z.boolean().optional(),
   })
   .strict();
 export type ComicChapter = z.infer<typeof ComicChapterSchema>;
