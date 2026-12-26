@@ -28,7 +28,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
 
       - name: Install dependencies
@@ -165,7 +165,7 @@ jobs:
       - uses: actions/setup-node@v4
         if: steps.check.outputs.enabled == 'true'
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
 
       - name: Install and build web bundle
