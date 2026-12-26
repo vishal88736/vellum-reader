@@ -881,31 +881,20 @@ class VoicePipelineService:
             )
 
         valid_ids = {b.block_id for b in retrieved}
-        q_tokens = _tokenize(question)
-        relevant = [b for b in retrieved if q_tokens & _tokenize(b.text)]
-        if not relevant and q_tokens:
-            anchor = retrieved[0]
-            return (
-                (
-                    f"This document does not directly cover that topic. Closest passage is "
-                    f"({anchor.block_id}, p.{anchor.page_number}): "
-                    f"\"{' '.join(anchor.text.split())[:180]}\""
-                ),
-                [anchor.block_id],
-                False,
-            )
-
-        evidence = relevant or retrieved[:3]
         fallback_used = False
 
         if self._llm is not None and self._llm.provider_name != "mock-llm":
+            # Pass retrieved neighbors + semantic matches straight to the LLM so adjacent
+            # variable-definition blocks (e.g., Q, K, V) are never dropped by len>=2 lexical filters.
+            evidence = retrieved[:5]
+            allowed_ids = [b.block_id for b in evidence]
             ctx = "\n".join(
-                f"[{b.block_id} | p.{b.page_number}]: {b.text[:500]}" for b in evidence[:5]
+                f"[{b.block_id} | p.{b.page_number}]: {b.text[:500]}" for b in evidence
             )
             prompt = (
                 f"Answer ONLY using the document excerpts below from '{document_title}'. "
                 f"Do not add outside facts. Reply as strict JSON with keys `answer_text` and `cited_block_ids` "
-                f"(subset of {[b.block_id for b in evidence[:5]]}). Language: {language}"
+                f"(non-empty subset of {allowed_ids}). Language: {language}"
                 f"{' (natural Hinglish code-mix)' if code_mix else ''}.\n"
                 f"QUESTION: {question}\nEXCERPTS:\n{ctx}"
             )
@@ -927,9 +916,19 @@ class VoicePipelineService:
                             system_prompt="You are Akshu, a strictly document-grounded reading companion. Reply with JSON only.",
                         )
                     )
-                cited = [str(c) for c in payload.cited_block_ids if str(c) in valid_ids]
+                cited = [
+                    str(c).strip().strip("[]`'\"")
+                    for c in payload.cited_block_ids
+                    if str(c).strip().strip("[]`'\"") in valid_ids
+                ]
                 if payload.answer_text.strip() and cited:
                     return (payload.answer_text.strip(), cited, False)
+                if self._is_live:
+                    logger.warning(
+                        "Ask Akshu LLM '%s' returned empty answer or no valid citations (raw_cited=%s).",
+                        self._llm.provider_name,
+                        payload.cited_block_ids,
+                    )
                 fallback_used = self._is_live
             except Exception as exc:
                 fallback_used = self._is_live
@@ -939,9 +938,29 @@ class VoicePipelineService:
                         self._llm.provider_name,
                         exc,
                     )
-        elif self._is_live:
-            fallback_used = True
-            logger.warning("Ask Akshu is running in live mode without a live LLM; using extractive fallback.")
+        else:
+            q_tokens = _tokenize(question)
+            relevant = [b for b in retrieved if q_tokens & _tokenize(b.text)]
+            if not relevant and q_tokens:
+                anchor = retrieved[0]
+                return (
+                    (
+                        f"This document does not directly cover that topic. Closest passage is "
+                        f"({anchor.block_id}, p.{anchor.page_number}): "
+                        f"\"{' '.join(anchor.text.split())[:180]}\""
+                    ),
+                    [anchor.block_id],
+                    False,
+                )
+            evidence = relevant or retrieved[:3]
+            if self._is_live:
+                fallback_used = True
+                logger.warning("Ask Akshu is running in live mode without a live LLM; using extractive fallback.")
+
+        if self._llm is not None and self._llm.provider_name != "mock-llm":
+            q_tokens = _tokenize(question)
+            relevant = [b for b in retrieved if q_tokens & _tokenize(b.text)]
+            evidence = relevant or retrieved[:3]
 
         cited_ids = [b.block_id for b in evidence[:2]]
         lead = evidence[0]

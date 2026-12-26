@@ -119,7 +119,7 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("IMAGE_PROVIDER", "AKSHARA_IMAGE_PROVIDER"),
     )
     sarvam_comic_svg_model: str = Field(
-        default="deepseekv4.1-flash-1214",
+        default="deepseekv4.1-flash-1017",
         validation_alias=AliasChoices("SARVAM_COMIC_SVG_MODEL", "AKSHARA_SARVAM_COMIC_SVG_MODEL"),
     )
     tts_indic_provider: IndicTTSProviderName = Field(

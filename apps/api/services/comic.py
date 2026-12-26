@@ -41,6 +41,45 @@ def _run_async(coro):
         return pool.submit(asyncio.run, coro).result()
 
 
+_HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
+def _clean_block_id(raw: str) -> str:
+    return raw.strip().strip("[]`'\"")
+
+
+def _clean_hex(raw: str | None, fallback: str) -> str:
+    candidate = (raw or "").strip()
+    if not candidate.startswith("#") and len(candidate) == 6:
+        candidate = f"#{candidate}"
+    return candidate if _HEX_COLOR_RE.match(candidate) else fallback
+
+
+class _ComicDialogueLinePayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    speaker: str = "Narrator"
+    line: str = ""
+
+
+class _ContinuityAnchorPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = "Reader"
+    role: str = "Protagonist"
+    visual_description: str = "Minimalist warm editorial silhouette."
+    palette_hex: str | None = None
+
+
+class _ContinuityBiblePayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    setting_style: str = "Editorial flat-ink illustration on warm parchment."
+    color_palette: list[str] = Field(default_factory=list)
+    entities: list[_ContinuityAnchorPayload] = Field(default_factory=list)
+    summary: str = "Consistent visual anchors across chapter panels."
+
+
 class _PlannedPanelPayload(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -48,14 +87,14 @@ class _PlannedPanelPayload(BaseModel):
     source_block_ids: list[str] = Field(min_length=1)
     scene_prompt: str = Field(min_length=1)
     caption: str = Field(min_length=1)
-    dialogue: list[ComicDialogueLine] = Field(default_factory=list)
+    dialogue: list[_ComicDialogueLinePayload] = Field(default_factory=list)
     is_twist_or_key_insight: bool = False
 
 
 class _PlannedScriptPayload(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    continuity_bible: ContinuityBible
+    continuity_bible: _ContinuityBiblePayload
     panels: list[_PlannedPanelPayload] = Field(min_length=1)
 
 ComicProgressCallback = Callable[[ComicGenerationStatus, int, int, int], None]
@@ -371,34 +410,113 @@ class ProviderComicScriptPlanner:
             {"block_id": b.block_id, "type": b.type, "page": b.page_number, "text": b.text[:500]}
             for b in blocks[:24]
         ]
+        valid_id_list = [b["block_id"] for b in blocks_payload]
+        palette = STYLE_PALETTES[style]
+        schema_example = {
+            "continuity_bible": {
+                "setting_style": STYLE_PROMPT_MODIFIERS[style],
+                "color_palette": [
+                    palette["bg"],
+                    palette["accent_primary"],
+                    palette["accent_secondary"],
+                    palette["highlight"],
+                    palette["ink"],
+                ],
+                "entities": [
+                    {
+                        "name": "Reader",
+                        "role": "Curious protagonist",
+                        "visual_description": "Minimalist figure in deep teal coat holding a cream notebook.",
+                        "palette_hex": palette["accent_primary"],
+                    }
+                ],
+                "summary": "Short visual continuity summary for this chapter.",
+            },
+            "panels": [
+                {
+                    "panel_id": f"ch{chapter_index + 1:02d}_panel_01",
+                    "source_block_ids": [valid_id_list[0]] if valid_id_list else [],
+                    "scene_prompt": "Visual-only flat-ink editorial scene description with zero text or speech bubbles.",
+                    "caption": "Short editorial caption grounded in the cited block.",
+                    "dialogue": [{"speaker": "Guide", "line": "One short line grounded in the source text."}],
+                    "is_twist_or_key_insight": False,
+                }
+            ],
+        }
         prompt = (
-            "Return STRICT JSON with keys `continuity_bible` and `panels` for a text-free visual comic "
-            f"of chapter {chapter_index + 1} of '{document_title}' in style '{style}' and narration "
-            f"language '{target_language}'. Use at most {max_panels} panels. EVERY panel must include "
-            "a non-empty `source_block_ids` list containing ONLY block_ids from the input blocks.\n"
-            f"BLOCKS:\n{json.dumps(blocks_payload, ensure_ascii=False)}"
+            f"Create a text-free visual comic script for chapter {chapter_index + 1} of '{document_title}' "
+            f"in style '{style}' and narration language '{target_language}'. "
+            f"Return STRICT JSON matching this exact structure (at most {max_panels} panels). "
+            f"EVERY panel MUST include a non-empty `source_block_ids` array containing ONLY IDs from {valid_id_list}.\n"
+            f"JSON SHAPE:\n{json.dumps(schema_example, ensure_ascii=False)}\n"
+            f"SOURCE BLOCKS:\n{json.dumps(blocks_payload, ensure_ascii=False)}"
         )
         try:
             parsed = _run_async(
                 self._llm.generate_json(
                     prompt,
                     _PlannedScriptPayload,
-                    system_prompt="You are an editorial comic script planner. Reply with valid JSON only.",
+                    system_prompt="You are an editorial comic script planner. Reply with valid JSON matching the exact schema keys only.",
                 )
+            )
+            default_palette = [
+                palette["bg"],
+                palette["accent_primary"],
+                palette["accent_secondary"],
+                palette["highlight"],
+                palette["ink"],
+            ]
+            clean_palette = [_clean_hex(c, palette["ink"]) for c in parsed.continuity_bible.color_palette[:8]]
+            if not clean_palette:
+                clean_palette = default_palette
+            anchor_colors = [palette["accent_primary"], palette["accent_secondary"], palette["highlight"]]
+            entities = [
+                ContinuityAnchor(
+                    name=(e.name.strip() or f"Entity {idx + 1}")[:80],
+                    role=(e.role.strip() or "Character")[:120],
+                    visual_description=(e.visual_description.strip() or "Warm flat-ink silhouette.")[:400],
+                    palette_hex=_clean_hex(e.palette_hex, anchor_colors[idx % len(anchor_colors)]),
+                )
+                for idx, e in enumerate(parsed.continuity_bible.entities[:6])
+            ]
+            if not entities:
+                entities = [
+                    ContinuityAnchor(
+                        name="Reader",
+                        role="Curious protagonist",
+                        visual_description="Minimalist warm editorial figure in a deep teal coat.",
+                        palette_hex=palette["accent_primary"],
+                    )
+                ]
+            bible = ContinuityBible(
+                setting_style=(parsed.continuity_bible.setting_style.strip() or STYLE_PROMPT_MODIFIERS[style])[:300],
+                color_palette=clean_palette,
+                entities=entities,
+                summary=(
+                    parsed.continuity_bible.summary.strip()
+                    or f"Locked visual continuity for '{document_title}' chapter {chapter_index + 1}."
+                )[:600],
             )
             panels = [
                 PlannedPanel(
-                    panel_id=str(p.panel_id or f"ch{chapter_index + 1:02d}_panel_{i:02d}"),
-                    source_block_ids=[str(x) for x in p.source_block_ids],
-                    scene_prompt=str(p.scene_prompt),
-                    caption=str(p.caption),
-                    dialogue=list(p.dialogue),
+                    panel_id=(str(p.panel_id).strip() if p.panel_id else f"ch{chapter_index + 1:02d}_panel_{i:02d}")[:64],
+                    source_block_ids=[_clean_block_id(str(x)) for x in p.source_block_ids if _clean_block_id(str(x))],
+                    scene_prompt=str(p.scene_prompt).strip()[:1200],
+                    caption=str(p.caption).strip()[:500],
+                    dialogue=[
+                        ComicDialogueLine(
+                            speaker=(d.speaker.strip() or "Narrator")[:80],
+                            line=d.line.strip()[:400],
+                        )
+                        for d in p.dialogue
+                        if d.line.strip()
+                    ],
                     is_twist_or_key_insight=bool(p.is_twist_or_key_insight),
                 )
-                for i, p in enumerate(parsed.panels, start=1)
+                for i, p in enumerate(parsed.panels[:max_panels], start=1)
             ]
             validate_panel_provenance(panels, blocks)
-            return PlannedScript(continuity_bible=parsed.continuity_bible, panels=panels)
+            return PlannedScript(continuity_bible=bible, panels=panels)
         except Exception as exc:
             self.last_fallback_used = True
             if self._is_live:

@@ -14,7 +14,7 @@ from providers.flux import deterministic_seed
 logger = logging.getLogger(__name__)
 
 SARVAM_API_BASE = "https://api.sarvam.ai"
-DEFAULT_COMIC_SVG_MODEL = "deepseekv4.1-flash-1214"
+DEFAULT_COMIC_SVG_MODEL = "deepseekv4.1-flash-1017"
 FALLBACK_COMIC_SVG_MODEL = "sarvam-105b"
 
 AKSHARA_PALETTE_HEX = ("#FAF6EE", "#F3EDE2", "#1D4D4F", "#C85A32", "#E8B655", "#1A1916")
@@ -130,8 +130,8 @@ def svg_to_webp_bytes(svg_xml: str, *, width: int = 800, height: int = 500) -> b
 class SarvamSVGComicRenderer:
     """Renders rich flat-ink editorial SVG comic panels via Sarvam Token Factory.
 
-    Uses only `SARVAM_API_KEY` (`deepseekv4.1-flash-1214` on `/v2/chat/completions`,
-    falling back to `sarvam-105b` if needed) and converts sanitized SVGs to WebP.
+    Uses only `SARVAM_API_KEY` (`deepseekv4.1-flash-1017` on `/v2/chat/completions`,
+    falling back to `sarvam-105b` on `/v1/chat/completions`) and converts sanitized SVGs to WebP.
     """
 
     provider_name = "sarvam-svg"
@@ -184,7 +184,8 @@ class SarvamSVGComicRenderer:
     ) -> str:
         payload: dict[str, object] = {
             "model": model,
-            "max_tokens": 3000,
+            "max_tokens": 4096,
+            "reasoning_effort": reasoning_effort,
             "messages": [
                 {
                     "role": "system",
@@ -196,15 +197,17 @@ class SarvamSVGComicRenderer:
                 {"role": "user", "content": prompt},
             ],
         }
-        payload["reasoning_effort"] = reasoning_effort
         resp = await client.post(
             f"{self._base_url}{endpoint}",
             headers=self._headers(),
             json=payload,
         )
-        resp.raise_for_status()
+        if not resp.is_success:
+            raise RuntimeError(f"HTTP {resp.status_code} from {endpoint} ({model}): {resp.text[:300]}")
         message = resp.json()["choices"][0]["message"]
         raw = message.get("content") or ""
+        if not raw and isinstance(message.get("reasoning_content"), str) and "<svg" in message["reasoning_content"].lower():
+            raw = message["reasoning_content"]
         return sanitize_and_validate_svg(raw)
 
     async def generate_panel(
@@ -218,8 +221,8 @@ class SarvamSVGComicRenderer:
         width, height = (800, 500) if aspect_ratio != "3:4" else (600, 800)
 
         attempts = [
-            ("/v2/chat/completions", self._model, "none"),
-            ("/v2/chat/completions", self._fallback_model, None),
+            ("/v2/chat/completions", self._model, None),
+            ("/v1/chat/completions", self._fallback_model, None),
         ]
         last_err: Exception | None = None
         async with httpx.AsyncClient(timeout=60.0, transport=self._transport) as client:

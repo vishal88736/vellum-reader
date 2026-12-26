@@ -87,8 +87,8 @@ def test_sarvam_svg_renderer_uses_token_factory_and_falls_back_to_sarvam_105b() 
     assert out[:4] == b"RIFF" and out[8:12] == b"WEBP"
     assert calls[0]["path"] == "/v2/chat/completions"
     assert calls[0]["body"]["model"] == DEFAULT_COMIC_SVG_MODEL
-    assert calls[0]["body"]["reasoning_effort"] == "none"
-    assert calls[0]["body"]["max_tokens"] == 3000
+    assert calls[0]["body"]["reasoning_effort"] is None
+    assert calls[0]["body"]["max_tokens"] == 4096
 
     # Fallback to sarvam-105b when primary Token Factory model returns 404
     fb_models: list[str] = []
@@ -248,3 +248,123 @@ def test_comic_pipeline_uses_prism_and_ask_akshu_uses_conversations(tmp_path: Pa
     assert called_conv is True
     assert ans.answer_text == "Grounded via conversations model."
     assert ans.cited_block_ids == ["ch01_p001"]
+
+
+def test_comic_planner_prompt_includes_exact_schema_and_coerces_brackets() -> None:
+    from services.comic import ProviderComicScriptPlanner
+
+    captured_prompt = ""
+
+    class StubPlannerLLM:
+        provider_name = "sarvam"
+
+        async def generate_json(self, prompt: str, schema, system_prompt: str = ""):
+            nonlocal captured_prompt
+            _ = system_prompt
+            captured_prompt = prompt
+            return schema.model_validate(
+                {
+                    "continuity_bible": {
+                        "setting_style": "editorial ink",
+                        "color_palette": ["FAF6EE", "bad"],
+                        "entities": [{"name": "Reader", "palette_hex": "1D4D4F", "extra_key": "ignored"}],
+                        "summary": "Calm library anchors.",
+                    },
+                    "panels": [
+                        {
+                            "panel_id": "ch01_panel_01",
+                            "source_block_ids": ["[ch01_p001]"],
+                            "scene_prompt": "Reader beside calm geometric desk.",
+                            "caption": "Attention basics",
+                            "dialogue": [{"speaker": "Guide", "line": "Start from the equation.", "tone": "warm"}],
+                            "is_twist_or_key_insight": False,
+                        }
+                    ],
+                }
+            )
+
+        def stream_text(self, prompt: str, context: str = ""):
+            _ = (prompt, context)
+            raise NotImplementedError
+
+    blocks = [
+        ContentBlock(
+            block_id="ch01_p001",
+            chapter_index=0,
+            page_number=1,
+            type="paragraph",
+            text="Attention maps queries, keys, and values.",
+        )
+    ]
+    planner = ProviderComicScriptPlanner(StubPlannerLLM(), is_live=True)
+    script = planner.plan_chapter(
+        document_title="Attention",
+        chapter_index=0,
+        blocks=blocks,
+        style="editorial_ink",
+        target_language="en",
+        max_panels=2,
+    )
+    assert "setting_style" in captured_prompt
+    assert "visual_description" in captured_prompt
+    assert "source_block_ids" in captured_prompt
+    assert planner.last_fallback_used is False
+    assert script.continuity_bible.entities[0].palette_hex == "#1D4D4F"
+    assert script.panels[0].source_block_ids == ["ch01_p001"]
+
+
+def test_ask_akshu_preserves_adjacent_single_letter_definition_block(tmp_path: Path) -> None:
+    captured_prompt = ""
+
+    class StubConvLLM:
+        provider_name = "sarvam"
+
+        async def generate_json(self, prompt: str, schema, system_prompt: str = ""):
+            _ = (prompt, schema, system_prompt)
+            raise AssertionError("Should call generate_conversation_json")
+
+        async def generate_conversation_json(self, prompt: str, schema, system_prompt: str = ""):
+            nonlocal captured_prompt
+            _ = system_prompt
+            captured_prompt = prompt
+            return schema.model_validate(
+                {"answer_text": "Q is query, K is key, V is value.", "cited_block_ids": ["[ch01_p004]"]}
+            )
+
+        def stream_text(self, prompt: str, context: str = ""):
+            _ = (prompt, context)
+            raise NotImplementedError
+
+    blocks = [
+        ContentBlock(
+            block_id="ch01_p003",
+            chapter_index=0,
+            page_number=1,
+            type="heading",
+            text="Attention(Q, K, V) = softmax(QK^T / sqrt(d_k))V",
+        ),
+        ContentBlock(
+            block_id="ch01_p004",
+            chapter_index=0,
+            page_number=1,
+            type="paragraph",
+            text="Here Q is the query vector, K is the key vector, and V is the value vector.",
+        ),
+    ]
+    voice_pipe = VoicePipelineService(
+        tmp_path / "voice",
+        tts_provider=FallbackSynthTTSProvider(),
+        llm_provider=StubConvLLM(),
+        is_live=True,
+    )
+    ans = voice_pipe.ask_akshu(
+        document_id="doc_qkv",
+        document_title="Attention",
+        question="What do Q, K, and V mean in Attention?",
+        active_block_id="ch01_p003",
+        blocks=blocks,
+        language="en",
+    )
+    assert "ch01_p004" in captured_prompt
+    assert ans.cited_block_ids == ["ch01_p004"]
+    assert ans.fallback_used is False
