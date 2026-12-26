@@ -1,28 +1,35 @@
 from __future__ import annotations
 
-import base64
+import asyncio
+import concurrent.futures
 import hashlib
+import importlib.util
 import io
-import json
+import logging
 import math
-import os
 import re
 import struct
 import wave
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Callable, Protocol, runtime_checkable
 
-import httpx
+from pydantic import BaseModel, ConfigDict, Field
 
-from schemas.document import ContentBlock
+from providers.base import EmbeddingProvider, LLMProvider
+from providers.router import LanguageRoutingTTSProvider
+from providers.sarvam import SarvamProvider
+from schemas.document import ContentBlock, DecodeFormulaResponse, FormulaSymbol
 from schemas.voice import (
     AskAkshuResponse,
     AudioAlignmentEntry,
+    AudioJobStatus,
     AudioMode,
     ChapterAudioResponse,
 )
+
+logger = logging.getLogger(__name__)
 
 SAMPLE_RATE = 22050
 
@@ -64,11 +71,60 @@ _STOP_WORDS = {
     "is", "in", "of", "to", "a", "an", "on", "at", "by", "as", "it", "or",
 }
 
+_FORMULA_SYMBOL_GLOSSARY: dict[str, str] = {
+    "Q": "Query vector representing what the current token is looking for.",
+    "K": "Key vector advertising what information each token offers.",
+    "V": "Value vector carrying the information aggregated after weighting.",
+    "d_k": "Dimensionality of each key vector, used to stabilize dot products.",
+    "√d_k": "Square-root scaling factor keeping softmax gradients well-behaved.",
+    "softmax": "Normalizes raw scores into positive probabilities summing to 1.",
+    "R(t)": "Retention or recall probability at elapsed time t.",
+    "R": "Recall or retention value measured on a 0 to 1 scale.",
+    "t": "Elapsed time variable since the last study or event.",
+    "S": "Memory stability or scaling factor controlling decay rate.",
+    "e": "Euler's constant (~2.718), base of natural exponential growth or decay.",
+    "E": "Energy term representing total physical or system energy.",
+    "m": "Mass or magnitude parameter in the relation.",
+    "c": "Speed of light constant (or fixed scaling coefficient).",
+    "σ": "Standard deviation or sigmoid activation function.",
+    "μ": "Mean (average) value across observations.",
+    "λ": "Regularization, decay rate, or wavelength parameter.",
+    "α": "Learning rate or weighting coefficient.",
+    "β": "Secondary scaling coefficient or momentum term.",
+    "θ": "Learned model parameter or angle variable.",
+    "π": "Ratio of a circle's circumference to its diameter (~3.14159).",
+    "∑": "Summation over all indexed elements.",
+    "∫": "Continuous integral accumulating values over an interval.",
+    "∇": "Gradient operator pointing in the direction of steepest ascent.",
+}
+
+_SYMBOL_EXTRACT_RE = re.compile(r"√[A-Za-z_0-9]+|[A-Za-z]+_[A-Za-z0-9]+|[∑∫∇√σμλθπαβ]|softmax|[A-Za-z]\([A-Za-z0-9_]+\)|[A-Za-z]")
+
+AudioProgressCallback = Callable[[AudioJobStatus, int], None]
+
+
+def _run_async(coro):
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
+
 
 def _to_bcp47(language: str) -> str:
     if "-" in language:
         return language
     return BCP47_MAP.get(language.lower(), "en-IN")
+
+
+def _pick_bulbul_speaker(language: str, role: str, code_mix: bool) -> str:
+    role_key = role.lower()
+    if code_mix and language.lower().split("-")[0] in {"hi", "en"}:
+        return BULBUL_V4_SPEAKERS["enhi"].get(role_key, "shubh_enhi_ads")
+    bcp47 = _to_bcp47(language)
+    table = BULBUL_V4_SPEAKERS.get(bcp47, BULBUL_V4_SPEAKERS["en-IN"])
+    return table.get(role_key, table["narrator"])
 
 
 def split_into_sentences(text: str) -> list[str]:
@@ -82,7 +138,6 @@ def split_into_sentences(text: str) -> list[str]:
         s = part.strip()
         if not s:
             continue
-        # Avoid breaking tiny abbreviations like "e.g." or "1."
         if sentences and (len(sentences[-1]) <= 4 or sentences[-1].endswith(("e.g.", "i.e.", "Dr.", "Mr.", "vs."))):
             sentences[-1] = f"{sentences[-1]} {s}"
         else:
@@ -103,11 +158,7 @@ def _pcm_to_wav(samples_pcm16: bytes, sample_rate: int = SAMPLE_RATE) -> bytes:
 def _extract_pcm16_from_wav(wav_bytes: bytes) -> tuple[bytes, int]:
     with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
         sr = wf.getframerate()
-        nch = wf.getnchannels()
-        sw = wf.getsampwidth()
         frames = wf.readframes(wf.getnframes())
-    if nch == 1 and sw == 2:
-        return frames, sr
     return frames, sr
 
 
@@ -120,7 +171,6 @@ def _synthesize_tone_pcm(text: str, *, base_freq: float, sample_rate: int = SAMP
 
     for i in range(total_samples):
         t = i / sample_rate
-        # Syllable-like amplitude modulation so real-time AnalyserNode shows natural voice waves.
         syllable_env = 0.45 + 0.55 * max(0.0, math.sin(2.0 * math.pi * 4.2 * t))
         fade_in = min(1.0, i / max(1, int(0.03 * sample_rate)))
         fade_out = min(1.0, (total_samples - 1 - i) / max(1, int(0.04 * sample_rate)))
@@ -199,27 +249,21 @@ class FallbackSynthTTSProvider:
         return _pcm_to_wav(_synthesize_tone_pcm(text, base_freq=freq))
 
 
-class SarvamBulbulTTSProvider:
-    """Sarvam Bulbul v4 Flash TTS provider for natural Indian languages and code-mixed speech."""
-
-    provider_name = "sarvam-bulbul"
+class ProviderRouterTTSAdapter:
+    """Bridges async `providers.router.LanguageRoutingTTSProvider` into `VoicePipelineService`."""
 
     def __init__(
         self,
-        api_key: str,
+        router: LanguageRoutingTTSProvider,
         *,
+        is_live: bool = False,
         fallback: TTSProvider | None = None,
     ) -> None:
-        self._api_key = api_key
+        self._router = router
+        self._is_live = is_live
         self._fallback = fallback or FallbackSynthTTSProvider()
-
-    def _pick_speaker(self, language: str, role: str, code_mix: bool) -> str:
-        role_key = role.lower()
-        if code_mix and language.lower().split("-")[0] in {"hi", "en"}:
-            return BULBUL_V4_SPEAKERS["enhi"].get(role_key, "shubh_enhi_ads")
-        bcp47 = _to_bcp47(language)
-        table = BULBUL_V4_SPEAKERS.get(bcp47, BULBUL_V4_SPEAKERS["en-IN"])
-        return table.get(role_key, table["narrator"])
+        self.provider_name = router.indic_provider.provider_name
+        self.last_fallback_used = False
 
     def synthesize(
         self,
@@ -229,36 +273,57 @@ class SarvamBulbulTTSProvider:
         role: str = "narrator",
         code_mix: bool = False,
     ) -> bytes:
-        lang_code = _to_bcp47("hi" if code_mix and language.startswith("hi") else language)
-        speaker = self._pick_speaker(language, role, code_mix)
-        try:
-            with httpx.Client(timeout=30.0) as client:
-                resp = client.post(
-                    "https://api.sarvam.ai/text-to-speech",
-                    headers={
-                        "api-subscription-key": self._api_key,
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "text": text[:2400],
-                        "language_code": lang_code,
-                        "model": "bulbul:v4-flash",
-                        "speaker": speaker,
-                        "speech_sample_rate": SAMPLE_RATE,
-                        "enable_preprocessing": True,
-                    },
+        lang_key = "hi-en" if code_mix and language.lower().split("-")[0] in {"hi", "en"} else language
+        selected = self._router.select_provider(lang_key)
+        self.provider_name = selected.provider_name
+
+        if selected.provider_name.startswith(("mock-", "global-")):
+            if self._is_live:
+                self.last_fallback_used = True
+                logger.warning(
+                    "TTS provider '%s' for language='%s' is not a live backend; using fallback audio.",
+                    selected.provider_name,
+                    lang_key,
                 )
-                resp.raise_for_status()
-                audios = resp.json().get("audios") or []
-                if audios:
-                    return base64.b64decode(audios[0])
-        except Exception:
-            pass
-        return self._fallback.synthesize(text, language=language, role=role, code_mix=code_mix)
+            return self._fallback.synthesize(text, language=language, role=role, code_mix=code_mix)
+
+        # Only pass Bulbul v4 speaker IDs when routing to Sarvam (Cartesia/ElevenLabs expect their own IDs).
+        voice_id = _pick_bulbul_speaker(language, role, code_mix) if selected.provider_name == "sarvam" else None
+        try:
+            wav_bytes, _ = _run_async(
+                selected.synthesize_sentences([text], language=lang_key, voice_id=voice_id)
+            )
+            return wav_bytes
+        except Exception as exc:
+            self.last_fallback_used = True
+            if self._is_live:
+                logger.warning(
+                    "TTS provider '%s' failed for language='%s' (%s); falling back to %s.",
+                    selected.provider_name,
+                    lang_key,
+                    exc,
+                    self._fallback.provider_name,
+                )
+            return self._fallback.synthesize(text, language=language, role=role, code_mix=code_mix)
+
+
+class SarvamBulbulTTSProvider(ProviderRouterTTSAdapter):
+    """Thin delegate wrapping `providers.sarvam.SarvamProvider` (no duplicate HTTP logic)."""
+
+    provider_name = "sarvam-bulbul"
+
+    def __init__(self, api_key: str, *, fallback: TTSProvider | None = None) -> None:
+        sarvam = SarvamProvider(api_key=api_key)
+        super().__init__(
+            LanguageRoutingTTSProvider(indic_provider=sarvam, global_provider=sarvam),
+            is_live=True,
+            fallback=fallback,
+        )
+        self.provider_name = "sarvam-bulbul"
 
 
 class MultilingualTTSRouter:
-    """Routes Indian languages/code-mix to Sarvam Bulbul, global languages to fallback provider."""
+    """Routes Indian languages/code-mix to indic_provider, global languages to global_provider."""
 
     def __init__(
         self,
@@ -288,11 +353,17 @@ class MultilingualTTSRouter:
         return provider.synthesize(text, language=language, role=role, code_mix=code_mix)
 
 
-def get_tts_provider(api_key: str | None = None) -> TTSProvider:
-    resolved_key = api_key if api_key is not None else os.environ.get("SARVAM_API_KEY")
+def get_tts_provider(
+    api_key: str | None = None,
+    *,
+    tts_router: LanguageRoutingTTSProvider | None = None,
+    is_live: bool = False,
+) -> TTSProvider:
+    if tts_router is not None:
+        return ProviderRouterTTSAdapter(tts_router, is_live=is_live)
     fallback = FallbackSynthTTSProvider()
-    if resolved_key:
-        bulbul = SarvamBulbulTTSProvider(api_key=resolved_key, fallback=fallback)
+    if api_key:
+        bulbul = SarvamBulbulTTSProvider(api_key=api_key, fallback=fallback)
         return MultilingualTTSRouter(indic_provider=bulbul, global_provider=fallback)
     return fallback
 
@@ -378,6 +449,10 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
     return dot / (na * nb)
 
 
+def _has_psycopg() -> bool:
+    return importlib.util.find_spec("psycopg") is not None
+
+
 @runtime_checkable
 class DocumentRetriever(Protocol):
     def retrieve(
@@ -396,14 +471,21 @@ class DocumentRetriever(Protocol):
 class PgVectorRetrieverAdapter:
     """Postgres + pgvector document-scoped chunk retriever adapter.
 
-    Requires optional `psycopg` driver and a table `document_embeddings(document_id, block_id, embedding vector(768))`.
-    Automatically falls back cleanly if unavailable.
+    Requires optional `psycopg` extra (`uv sync --extra pg`) and table
+    `document_embeddings(document_id, block_id, embedding vector(768))`.
     """
 
-    def __init__(self, dsn: str, *, api_key: str | None = None) -> None:
+    def __init__(
+        self,
+        dsn: str,
+        *,
+        embedding_provider: EmbeddingProvider | None = None,
+        is_live: bool = False,
+    ) -> None:
         self._dsn = dsn
-        self._api_key = api_key
-        self._fallback = LocalDocumentRetriever(api_key=api_key)
+        self._embeddings = embedding_provider
+        self._is_live = is_live
+        self._fallback = LocalDocumentRetriever(embedding_provider=embedding_provider, is_live=is_live)
 
     def retrieve(
         self,
@@ -414,7 +496,17 @@ class PgVectorRetrieverAdapter:
         blocks: list[ContentBlock],
         top_k: int = 4,
     ) -> list[ContentBlock]:
-        if not self._api_key:
+        if not self._embeddings or self._embeddings.provider_name == "mock-embeddings":
+            return self._fallback.retrieve(
+                document_id=document_id,
+                question=question,
+                active_block_id=active_block_id,
+                blocks=blocks,
+                top_k=top_k,
+            )
+        if not _has_psycopg():
+            if self._is_live:
+                logger.warning("AKSHARA_PGVECTOR_DSN is set but psycopg is missing; using local retriever.")
             return self._fallback.retrieve(
                 document_id=document_id,
                 question=question,
@@ -425,20 +517,9 @@ class PgVectorRetrieverAdapter:
         try:
             import psycopg  # type: ignore[import-not-found]
 
-            with httpx.Client(timeout=20.0) as client:
-                emb_resp = client.post(
-                    "https://api.sarvam.ai/v2/embeddings",
-                    headers={
-                        "api-subscription-key": self._api_key,
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "model": "embeddinggemma-2",
-                        "input": [f"task: question answering | query: {question}"],
-                    },
-                )
-                emb_resp.raise_for_status()
-                q_vec = emb_resp.json()["data"][0]["embedding"]
+            q_vec = _run_async(
+                self._embeddings.embed_texts([f"task: question answering | query: {question}"])
+            )[0]
             vec_literal = "[" + ",".join(f"{float(v):.6f}" for v in q_vec) + "]"
             by_id = {b.block_id: b for b in blocks}
             hits: list[ContentBlock] = []
@@ -458,8 +539,9 @@ class PgVectorRetrieverAdapter:
                         hits.append(by_id[bid])
             if hits:
                 return hits
-        except Exception:
-            pass
+        except Exception as exc:
+            if self._is_live:
+                logger.warning("pgvector retrieval failed (%s); falling back to local retriever.", exc)
         return self._fallback.retrieve(
             document_id=document_id,
             question=question,
@@ -472,33 +554,29 @@ class PgVectorRetrieverAdapter:
 class LocalDocumentRetriever:
     """Document-scoped retriever combining active-block neighborhood + semantic/lexical ranking."""
 
-    def __init__(self, *, api_key: str | None = None) -> None:
-        self._api_key = api_key
+    def __init__(
+        self,
+        *,
+        embedding_provider: EmbeddingProvider | None = None,
+        is_live: bool = False,
+    ) -> None:
+        self._embeddings = embedding_provider
+        self._is_live = is_live
 
-    def _retrieve_via_sarvam_embeddings(
+    def _retrieve_via_embeddings(
         self,
         question: str,
         blocks: list[ContentBlock],
         top_k: int,
     ) -> list[ContentBlock] | None:
-        if not self._api_key or not blocks:
+        if not self._embeddings or self._embeddings.provider_name == "mock-embeddings" or not blocks:
             return None
         try:
             subset = blocks[:48]
             inputs = [f"task: question answering | query: {question}"] + [
                 f"title: none | text: {b.text[:600]}" for b in subset
             ]
-            with httpx.Client(timeout=20.0) as client:
-                resp = client.post(
-                    "https://api.sarvam.ai/v2/embeddings",
-                    headers={
-                        "api-subscription-key": self._api_key,
-                        "Content-Type": "application/json",
-                    },
-                    json={"model": "embeddinggemma-2", "input": inputs},
-                )
-                resp.raise_for_status()
-                vectors = [item["embedding"] for item in resp.json()["data"]]
+            vectors = _run_async(self._embeddings.embed_texts(inputs))
             q_vec = vectors[0]
             scored = sorted(
                 zip(subset, vectors[1:]),
@@ -506,7 +584,9 @@ class LocalDocumentRetriever:
                 reverse=True,
             )
             return [blk for blk, _ in scored[:top_k]]
-        except Exception:
+        except Exception as exc:
+            if self._is_live:
+                logger.warning("Embedding retrieval failed (%s); falling back to lexical ranking.", exc)
             return None
 
     def retrieve(
@@ -525,7 +605,6 @@ class LocalDocumentRetriever:
         selected: list[ContentBlock] = []
         seen: set[str] = set()
 
-        # 1. Include active_block_id + immediate neighbors for local conversational grounding.
         if active_block_id:
             idx = next((i for i, b in enumerate(blocks) if b.block_id == active_block_id), None)
             if idx is not None:
@@ -535,8 +614,7 @@ class LocalDocumentRetriever:
                         seen.add(blk.block_id)
                         selected.append(blk)
 
-        # 2. Rank chunks by Sarvam embeddinggemma-2 (when configured) else lexical overlap.
-        semantic = self._retrieve_via_sarvam_embeddings(question, blocks, top_k=top_k)
+        semantic = self._retrieve_via_embeddings(question, blocks, top_k=top_k)
         if semantic:
             for blk in semantic:
                 if blk.block_id not in seen and len(selected) < top_k + 2:
@@ -565,8 +643,88 @@ class LocalDocumentRetriever:
         return selected[: max(top_k, len(selected))]
 
 
+class _GroundedAnswerPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    answer_text: str = Field(min_length=1)
+    cited_block_ids: list[str] = Field(default_factory=list)
+
+
+class _FormulaDecodePayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    summary: str = Field(min_length=1)
+    symbols: list[FormulaSymbol] = Field(min_length=1)
+
+
+def decode_formula_fallback(equation: str, surrounding_context: list[ContentBlock]) -> tuple[str, list[FormulaSymbol]]:
+    """Deterministic regex + glossary formula breakdown grounded in surrounding paragraphs."""
+    context_text = " ".join(" ".join(b.text.split()) for b in surrounding_context)
+    seen: set[str] = set()
+    symbols: list[FormulaSymbol] = []
+
+    for match in _SYMBOL_EXTRACT_RE.finditer(equation):
+        tok = match.group(0)
+        if tok in seen:
+            continue
+        if len(tok) == 1 and tok in {"a", "an", "in", "is"}:
+            continue
+        seen.add(tok)
+
+        # Look for explicit inline context definition like "Q is the query" or "where t denotes time"
+        inline_match = re.search(
+            rf"(?:\bwhere\s+)?\b{re.escape(tok)}\b\s+(?:is|denotes|represents|means|=)\s+([^.;,\n]{{4,100}})",
+            context_text,
+            re.IGNORECASE,
+        )
+        if inline_match:
+            symbols.append(
+                FormulaSymbol(
+                    symbol=tok,
+                    meaning=inline_match.group(1).strip().rstrip(".") + ".",
+                    source="context",
+                )
+            )
+            continue
+
+        if tok in _FORMULA_SYMBOL_GLOSSARY:
+            symbols.append(
+                FormulaSymbol(
+                    symbol=tok,
+                    meaning=_FORMULA_SYMBOL_GLOSSARY[tok],
+                    source="glossary",
+                )
+            )
+        elif len(symbols) < 6:
+            # Keep compact mathematical variables readable even when absent from glossary.
+            if tok.isalpha() and len(tok) == 1:
+                symbols.append(
+                    FormulaSymbol(
+                        symbol=tok,
+                        meaning=f"Variable '{tok}' appearing in this equation.",
+                        source="glossary",
+                    )
+                )
+
+    if not symbols:
+        symbols.append(
+            FormulaSymbol(
+                symbol=equation.strip()[:40] or "f",
+                meaning="Full expression extracted from the source block.",
+                source="glossary",
+            )
+        )
+
+    lead = (
+        f"In context of the surrounding paragraphs, '{equation.strip()}' relates "
+        + ", ".join(s.symbol for s in symbols[:4])
+        + "."
+    )
+    return (lead, symbols[:8])
+
+
 class VoicePipelineService:
-    """Synthesizes chapter audio (verbatim/podcast) and handles grounded Ask Akshu voice Q&A."""
+    """Synthesizes chapter audio (verbatim/podcast), grounded Ask Akshu Q&A, and formula decode."""
 
     def __init__(
         self,
@@ -574,18 +732,34 @@ class VoicePipelineService:
         *,
         tts_provider: TTSProvider | None = None,
         retriever: DocumentRetriever | None = None,
-        sarvam_api_key: str | None = None,
+        llm_provider: LLMProvider | None = None,
+        embedding_provider: EmbeddingProvider | None = None,
         pgvector_dsn: str | None = None,
+        is_live: bool = False,
     ) -> None:
         self.storage_dir = Path(storage_dir)
-        self._api_key = sarvam_api_key if sarvam_api_key is not None else os.environ.get("SARVAM_API_KEY")
-        self._tts = tts_provider or get_tts_provider(self._api_key)
+        self._is_live = is_live
+        self._llm = llm_provider
+        self._tts = tts_provider or get_tts_provider(is_live=is_live)
+
         if retriever is not None:
             self._retriever = retriever
-        elif pgvector_dsn:
-            self._retriever = PgVectorRetrieverAdapter(pgvector_dsn, api_key=self._api_key)
+        elif pgvector_dsn and _has_psycopg():
+            self._retriever = PgVectorRetrieverAdapter(
+                pgvector_dsn,
+                embedding_provider=embedding_provider,
+                is_live=is_live,
+            )
         else:
-            self._retriever = LocalDocumentRetriever(api_key=self._api_key)
+            if pgvector_dsn and not _has_psycopg():
+                logger.warning(
+                    "AKSHARA_PGVECTOR_DSN is set but psycopg is not installed (`uv sync --extra pg`). "
+                    "Using local retriever with embedding similarity."
+                )
+            self._retriever = LocalDocumentRetriever(
+                embedding_provider=embedding_provider,
+                is_live=is_live,
+            )
 
     def audio_dir(self, document_id: str) -> Path:
         path = self.storage_dir / "documents" / document_id / "audio"
@@ -609,22 +783,28 @@ class VoicePipelineService:
         mode: AudioMode,
         language: str,
         code_mix: bool = False,
+        on_progress: AudioProgressCallback | None = None,
     ) -> ChapterAudioResponse:
         if not blocks:
             raise ValueError("Cannot synthesize audio from an empty chapter.")
+
+        def report(job_status: AudioJobStatus, pct: int) -> None:
+            if on_progress is not None:
+                on_progress(job_status, pct)
+
+        report("generating", 10)
+        if hasattr(self._tts, "last_fallback_used"):
+            self._tts.last_fallback_used = False  # type: ignore[attr-defined]
 
         safe_lang = re.sub(r"[^a-zA-Z0-9_-]", "", language.lower()) or "en"
         suffix = "mix" if code_mix else "std"
         filename = f"ch{chapter_index:02d}_{mode}_{safe_lang}_{suffix}.wav"
         out_path = self.audio_dir(document_id) / filename
 
-        entries_meta: list[tuple[str, int, str, str]] = []  # (block_id, sentence_index, text, speaker)
+        entries_meta: list[tuple[str, int, str, str]] = []
         if mode == "verbatim":
             for blk in blocks:
-                if blk.type == "figure":
-                    sentences = [blk.text]
-                else:
-                    sentences = split_into_sentences(blk.text)
+                sentences = [blk.text] if blk.type == "figure" else split_into_sentences(blk.text)
                 for s_idx, sentence in enumerate(sentences):
                     entries_meta.append((blk.block_id, s_idx, sentence, "Narrator"))
         else:
@@ -635,7 +815,8 @@ class VoicePipelineService:
                 entries_meta.append((turn.block_id, t_idx, turn.text, turn.speaker))
 
         segments: list[tuple[bytes, int]] = []
-        for _, _, text, speaker in entries_meta:
+        total = max(1, len(entries_meta))
+        for idx, (_, _, text, speaker) in enumerate(entries_meta, start=1):
             wav_bytes = self._tts.synthesize(
                 text,
                 language=language,
@@ -643,6 +824,7 @@ class VoicePipelineService:
                 code_mix=code_mix,
             )
             segments.append(_extract_pcm16_from_wav(wav_bytes))
+            report("generating", min(95, 10 + int((idx / total) * 85)))
 
         combined_wav, spans, duration_ms = _concat_wav_segments(segments)
         out_path.write_bytes(combined_wav)
@@ -659,6 +841,15 @@ class VoicePipelineService:
             for (bid, s_idx, text, speaker), (start_ms, end_ms) in zip(entries_meta, spans)
         ]
 
+        fallback_used = bool(getattr(self._tts, "last_fallback_used", False))
+        if self._is_live and self._tts.provider_name in {"fallback-synth", "mock-tts-indic", "mock-tts-global"}:
+            fallback_used = True
+            logger.warning(
+                "Chapter audio generated in live mode using fallback TTS provider '%s'.",
+                self._tts.provider_name,
+            )
+
+        report("ready", 100)
         return ChapterAudioResponse(
             document_id=document_id,
             chapter_index=chapter_index,
@@ -668,6 +859,7 @@ class VoicePipelineService:
             audio_url=f"/v1/documents/{document_id}/audio/{filename}",
             duration_ms=duration_ms,
             provider=self._tts.provider_name,
+            fallback_used=fallback_used,
             alignment=alignment,
             updated_at=datetime.now(timezone.utc),
         )
@@ -680,18 +872,18 @@ class VoicePipelineService:
         retrieved: list[ContentBlock],
         language: str,
         code_mix: bool,
-    ) -> tuple[str, list[str]]:
+    ) -> tuple[str, list[str], bool]:
         if not retrieved:
             return (
                 f"I could not find any passage in '{document_title}' answering that question.",
                 [],
+                False,
             )
 
         valid_ids = {b.block_id for b in retrieved}
         q_tokens = _tokenize(question)
         relevant = [b for b in retrieved if q_tokens & _tokenize(b.text)]
         if not relevant and q_tokens:
-            # No lexical overlap anywhere in the document — stay strictly faithful & cite active context.
             anchor = retrieved[0]
             return (
                 (
@@ -700,11 +892,13 @@ class VoicePipelineService:
                     f"\"{' '.join(anchor.text.split())[:180]}\""
                 ),
                 [anchor.block_id],
+                False,
             )
 
         evidence = relevant or retrieved[:3]
+        fallback_used = False
 
-        if self._api_key:
+        if self._llm is not None and self._llm.provider_name != "mock-llm":
             ctx = "\n".join(
                 f"[{b.block_id} | p.{b.page_number}]: {b.text[:500]}" for b in evidence[:5]
             )
@@ -716,38 +910,29 @@ class VoicePipelineService:
                 f"QUESTION: {question}\nEXCERPTS:\n{ctx}"
             )
             try:
-                with httpx.Client(timeout=25.0) as client:
-                    resp = client.post(
-                        "https://api.sarvam.ai/v1/chat/completions",
-                        headers={
-                            "api-subscription-key": self._api_key,
-                            "Content-Type": "application/json",
-                        },
-                        json={
-                            "model": "sarvam-105b",
-                            "reasoning_effort": None,
-                            "messages": [
-                                {
-                                    "role": "system",
-                                    "content": "You are Akshu, a strictly document-grounded reading companion. Reply with JSON only.",
-                                },
-                                {"role": "user", "content": prompt},
-                            ],
-                        },
+                payload = _run_async(
+                    self._llm.generate_json(
+                        prompt,
+                        _GroundedAnswerPayload,
+                        system_prompt="You are Akshu, a strictly document-grounded reading companion. Reply with JSON only.",
                     )
-                    resp.raise_for_status()
-                    raw = resp.json()["choices"][0]["message"].get("content") or ""
-                    match = re.search(r"\{[\s\S]*\}", raw)
-                    if match:
-                        data = json.loads(match.group(0))
-                        ans = str(data.get("answer_text") or "").strip()
-                        cited = [str(c) for c in data.get("cited_block_ids", []) if str(c) in valid_ids]
-                        if ans and cited:
-                            return (ans, cited)
-            except Exception:
-                pass
+                )
+                cited = [str(c) for c in payload.cited_block_ids if str(c) in valid_ids]
+                if payload.answer_text.strip() and cited:
+                    return (payload.answer_text.strip(), cited, False)
+                fallback_used = self._is_live
+            except Exception as exc:
+                fallback_used = self._is_live
+                if self._is_live:
+                    logger.warning(
+                        "Ask Akshu LLM '%s' failed (%s); falling back to extractive answer.",
+                        self._llm.provider_name,
+                        exc,
+                    )
+        elif self._is_live:
+            fallback_used = True
+            logger.warning("Ask Akshu is running in live mode without a live LLM; using extractive fallback.")
 
-        # Deterministic strictly-grounded extractive reply referencing exact cited_block_ids.
         cited_ids = [b.block_id for b in evidence[:2]]
         lead = evidence[0]
         lead_text = " ".join(lead.text.split())
@@ -757,7 +942,7 @@ class VoicePipelineService:
             answer = f"Is document ({lead.block_id}, p.{lead.page_number}) ke mutabik: {lead_text}"
         else:
             answer = f"Based on '{document_title}' ({lead.block_id}, p.{lead.page_number}): {lead_text}"
-        return (answer, cited_ids)
+        return (answer, cited_ids, fallback_used)
 
     def ask_akshu(
         self,
@@ -770,6 +955,9 @@ class VoicePipelineService:
         language: str,
         code_mix: bool = False,
     ) -> AskAkshuResponse:
+        if hasattr(self._tts, "last_fallback_used"):
+            self._tts.last_fallback_used = False  # type: ignore[attr-defined]
+
         retrieved = self._retriever.retrieve(
             document_id=document_id,
             question=question,
@@ -777,7 +965,7 @@ class VoicePipelineService:
             blocks=blocks,
             top_k=4,
         )
-        answer_text, cited_ids = self._synthesize_grounded_answer(
+        answer_text, cited_ids, llm_fallback = self._synthesize_grounded_answer(
             document_title=document_title,
             question=question,
             retrieved=retrieved,
@@ -785,7 +973,6 @@ class VoicePipelineService:
             code_mix=code_mix,
         )
 
-        # Strictly guard against any citation outside this document.
         doc_valid_ids = {b.block_id for b in blocks}
         cited_ids = [cid for cid in cited_ids if cid in doc_valid_ids]
 
@@ -804,6 +991,7 @@ class VoicePipelineService:
         filename = f"qa_{digest}.wav"
         (self.audio_dir(document_id) / filename).write_bytes(wav_bytes)
 
+        tts_fallback = bool(getattr(self._tts, "last_fallback_used", False))
         return AskAkshuResponse(
             document_id=document_id,
             active_block_id=active_block_id,
@@ -813,4 +1001,72 @@ class VoicePipelineService:
             audio_url=f"/v1/documents/{document_id}/audio/{filename}",
             duration_ms=duration_ms,
             provider=self._tts.provider_name,
+            fallback_used=llm_fallback or tts_fallback,
+        )
+
+    def decode_formula(
+        self,
+        *,
+        document_id: str,
+        block_id: str,
+        equation: str,
+        surrounding_context: list[ContentBlock],
+    ) -> DecodeFormulaResponse:
+        if self._llm is not None and self._llm.provider_name != "mock-llm":
+            ctx = "\n".join(
+                f"[{b.block_id}]: {b.text[:500]}" for b in surrounding_context[:4]
+            )
+            prompt = (
+                "Explain the mathematical formula below using ONLY the surrounding context paragraphs. "
+                "Return strict JSON with keys `summary` (1-2 clear sentences) and `symbols` "
+                "(list of objects with `symbol`, `meaning`, `source`='llm').\n"
+                f"EQUATION:\n{equation}\n\nSURROUNDING CONTEXT:\n{ctx or '(none)'}"
+            )
+            try:
+                payload = _run_async(
+                    self._llm.generate_json(
+                        prompt,
+                        _FormulaDecodePayload,
+                        system_prompt="You explain equations clearly in plain language. Reply with JSON only.",
+                    )
+                )
+                return DecodeFormulaResponse(
+                    document_id=document_id,
+                    block_id=block_id,
+                    equation=equation,
+                    summary=payload.summary.strip(),
+                    symbols=payload.symbols,
+                    provider=self._llm.provider_name,
+                    fallback_used=False,
+                )
+            except Exception as exc:
+                if self._is_live:
+                    logger.warning(
+                        "Formula decode LLM '%s' failed (%s); falling back to offline glossary.",
+                        self._llm.provider_name,
+                        exc,
+                    )
+                summary, symbols = decode_formula_fallback(equation, surrounding_context)
+                return DecodeFormulaResponse(
+                    document_id=document_id,
+                    block_id=block_id,
+                    equation=equation,
+                    summary=summary,
+                    symbols=symbols,
+                    provider="offline-glossary",
+                    fallback_used=True,
+                )
+
+        summary, symbols = decode_formula_fallback(equation, surrounding_context)
+        fallback_flag = self._is_live
+        if self._is_live:
+            logger.warning("Formula decode running in live mode without live LLM; using offline glossary.")
+        return DecodeFormulaResponse(
+            document_id=document_id,
+            block_id=block_id,
+            equation=equation,
+            summary=summary,
+            symbols=symbols,
+            provider="offline-glossary",
+            fallback_used=fallback_flag,
         )

@@ -55,6 +55,7 @@ class ComicChapter(StrictComicModel):
     target_language: str = Field(min_length=2, max_length=16)
     continuity_bible: ContinuityBible
     panels: list[ComicPanel] = Field(min_length=1)
+    fallback_used: bool = False
 
 
 class GenerateComicRequest(StrictComicModel):

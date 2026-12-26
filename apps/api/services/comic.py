@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import concurrent.futures
 import hashlib
+import io
 import json
+import logging
 import math
 import os
 import re
@@ -10,9 +13,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Protocol, runtime_checkable
 
-import httpx
 from PIL import Image, ImageDraw
+from pydantic import BaseModel, ConfigDict, Field
 
+from providers.base import ImageProvider, LLMProvider
+from providers.sarvam import SarvamProvider
 from schemas.comic import (
     ComicChapter,
     ComicDialogueLine,
@@ -23,6 +28,35 @@ from schemas.comic import (
     ContinuityBible,
 )
 from schemas.document import ContentBlock
+
+logger = logging.getLogger(__name__)
+
+
+def _run_async(coro):
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
+
+
+class _PlannedPanelPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    panel_id: str | None = None
+    source_block_ids: list[str] = Field(min_length=1)
+    scene_prompt: str = Field(min_length=1)
+    caption: str = Field(min_length=1)
+    dialogue: list[ComicDialogueLine] = Field(default_factory=list)
+    is_twist_or_key_insight: bool = False
+
+
+class _PlannedScriptPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    continuity_bible: ContinuityBible
+    panels: list[_PlannedPanelPayload] = Field(min_length=1)
 
 ComicProgressCallback = Callable[[ComicGenerationStatus, int, int, int], None]
 
@@ -296,14 +330,21 @@ class DeterministicComicScriptPlanner:
         return PlannedScript(continuity_bible=continuity, panels=panels)
 
 
-class SarvamComicScriptPlanner:
-    """Structured script planner backed by Sarvam-105B with deterministic fallback on errors."""
+class ProviderComicScriptPlanner:
+    """Structured comic script planner delegating to a unified `LLMProvider`."""
 
-    provider_name = "sarvam-105b"
-
-    def __init__(self, api_key: str, *, fallback: ComicScriptPlanner | None = None) -> None:
-        self._api_key = api_key
+    def __init__(
+        self,
+        llm_provider: LLMProvider,
+        *,
+        is_live: bool = False,
+        fallback: ComicScriptPlanner | None = None,
+    ) -> None:
+        self._llm = llm_provider
+        self._is_live = is_live
         self._fallback = fallback or DeterministicComicScriptPlanner()
+        self.provider_name = llm_provider.provider_name
+        self.last_fallback_used = False
 
     def plan_chapter(
         self,
@@ -315,6 +356,17 @@ class SarvamComicScriptPlanner:
         target_language: str,
         max_panels: int,
     ) -> PlannedScript:
+        self.last_fallback_used = False
+        if self._llm.provider_name == "mock-llm":
+            return self._fallback.plan_chapter(
+                document_title=document_title,
+                chapter_index=chapter_index,
+                blocks=blocks,
+                style=style,
+                target_language=target_language,
+                max_panels=max_panels,
+            )
+
         blocks_payload = [
             {"block_id": b.block_id, "type": b.type, "page": b.page_number, "text": b.text[:500]}
             for b in blocks[:24]
@@ -327,47 +379,34 @@ class SarvamComicScriptPlanner:
             f"BLOCKS:\n{json.dumps(blocks_payload, ensure_ascii=False)}"
         )
         try:
-            with httpx.Client(timeout=45.0) as client:
-                resp = client.post(
-                    "https://api.sarvam.ai/v1/chat/completions",
-                    headers={
-                        "api-subscription-key": self._api_key,
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "model": "sarvam-105b",
-                        "reasoning_effort": None,
-                        "messages": [
-                            {
-                                "role": "system",
-                                "content": "You are an editorial comic script planner. Reply with valid JSON only.",
-                            },
-                            {"role": "user", "content": prompt},
-                        ],
-                    },
+            parsed = _run_async(
+                self._llm.generate_json(
+                    prompt,
+                    _PlannedScriptPayload,
+                    system_prompt="You are an editorial comic script planner. Reply with valid JSON only.",
                 )
-                resp.raise_for_status()
-                choice = resp.json()["choices"][0]["message"]
-                raw = choice.get("content") or ""
-                match = re.search(r"\{[\s\S]*\}", raw)
-                if not match:
-                    raise ValueError("LLM response did not contain JSON.")
-                parsed = json.loads(match.group(0))
-                bible = ContinuityBible.model_validate(parsed["continuity_bible"])
-                panels = [
-                    PlannedPanel(
-                        panel_id=str(p.get("panel_id") or f"ch{chapter_index + 1:02d}_panel_{i:02d}"),
-                        source_block_ids=[str(x) for x in p.get("source_block_ids", [])],
-                        scene_prompt=str(p["scene_prompt"]),
-                        caption=str(p["caption"]),
-                        dialogue=[ComicDialogueLine.model_validate(d) for d in p.get("dialogue", [])],
-                        is_twist_or_key_insight=bool(p.get("is_twist_or_key_insight", False)),
-                    )
-                    for i, p in enumerate(parsed.get("panels", []), start=1)
-                ]
-                validate_panel_provenance(panels, blocks)
-                return PlannedScript(continuity_bible=bible, panels=panels)
-        except Exception:
+            )
+            panels = [
+                PlannedPanel(
+                    panel_id=str(p.panel_id or f"ch{chapter_index + 1:02d}_panel_{i:02d}"),
+                    source_block_ids=[str(x) for x in p.source_block_ids],
+                    scene_prompt=str(p.scene_prompt),
+                    caption=str(p.caption),
+                    dialogue=list(p.dialogue),
+                    is_twist_or_key_insight=bool(p.is_twist_or_key_insight),
+                )
+                for i, p in enumerate(parsed.panels, start=1)
+            ]
+            validate_panel_provenance(panels, blocks)
+            return PlannedScript(continuity_bible=parsed.continuity_bible, panels=panels)
+        except Exception as exc:
+            self.last_fallback_used = True
+            if self._is_live:
+                logger.warning(
+                    "Comic script planner '%s' failed (%s); falling back to deterministic planner.",
+                    self._llm.provider_name,
+                    exc,
+                )
             return self._fallback.plan_chapter(
                 document_title=document_title,
                 chapter_index=chapter_index,
@@ -376,6 +415,16 @@ class SarvamComicScriptPlanner:
                 target_language=target_language,
                 max_panels=max_panels,
             )
+
+
+class SarvamComicScriptPlanner(ProviderComicScriptPlanner):
+    """Thin delegate wrapping `providers.sarvam.SarvamProvider` (no duplicate HTTP logic)."""
+
+    provider_name = "sarvam-105b"
+
+    def __init__(self, api_key: str, *, fallback: ComicScriptPlanner | None = None) -> None:
+        super().__init__(SarvamProvider(api_key=api_key), is_live=True, fallback=fallback)
+        self.provider_name = "sarvam-105b"
 
 
 def _hex_rgb(hex_color: str) -> tuple[int, int, int]:
@@ -508,6 +557,83 @@ class ProceduralEditorialImageGenerator:
         return output_path
 
 
+class ProviderComicImageGenerator:
+    """Bridges an async `providers.base.ImageProvider` into the comic pipeline.
+
+    Falls back to `ProceduralEditorialImageGenerator` only on error or mock mode,
+    logging a clear warning when live rendering falls back.
+    """
+
+    def __init__(
+        self,
+        image_provider: ImageProvider,
+        *,
+        is_live: bool = False,
+        fallback: ComicImageGenerator | None = None,
+    ) -> None:
+        self._provider = image_provider
+        self._is_live = is_live
+        self._fallback = fallback or ProceduralEditorialImageGenerator()
+        self.provider_name = image_provider.provider_name
+        self.last_fallback_used = False
+
+    def render_panel(
+        self,
+        *,
+        panel: PlannedPanel,
+        style: ComicStyle,
+        continuity_bible: ContinuityBible,
+        output_path: Path,
+        panel_index: int,
+        total_panels: int,
+    ) -> Path:
+        if self._provider.provider_name == "mock-image":
+            return self._fallback.render_panel(
+                panel=panel,
+                style=style,
+                continuity_bible=continuity_bible,
+                output_path=output_path,
+                panel_index=panel_index,
+                total_panels=total_panels,
+            )
+
+        seed = f"{continuity_bible.summary}|{style}|{panel.panel_id}"
+        aspect_ratio = "3:4" if style == "webtoon" else "4:3"
+        try:
+            raw_bytes = _run_async(
+                self._provider.generate_panel(
+                    scene_prompt=panel.scene_prompt,
+                    style_preset=style,
+                    continuity_seed=seed,
+                    aspect_ratio=aspect_ratio,
+                )
+            )
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            if raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+                output_path.write_bytes(raw_bytes)
+            else:
+                with Image.open(io.BytesIO(raw_bytes)) as img:
+                    img.convert("RGB").save(output_path, format="WEBP", quality=86, method=4)
+            return output_path
+        except Exception as exc:
+            self.last_fallback_used = True
+            if self._is_live:
+                logger.warning(
+                    "Image provider '%s' failed for panel %s (%s); falling back to procedural artwork.",
+                    self._provider.provider_name,
+                    panel.panel_id,
+                    exc,
+                )
+            return self._fallback.render_panel(
+                panel=panel,
+                style=style,
+                continuity_bible=continuity_bible,
+                output_path=output_path,
+                panel_index=panel_index,
+                total_panels=total_panels,
+            )
+
+
 class ComicGenerationPipeline:
     """Two-stage comic generator: structured grounded script -> parallel WebP panel rendering."""
 
@@ -518,11 +644,13 @@ class ComicGenerationPipeline:
         script_planner: ComicScriptPlanner | None = None,
         image_generator: ComicImageGenerator | None = None,
         max_workers: int = 4,
+        is_live: bool = False,
     ) -> None:
         self.storage_dir = Path(storage_dir)
         self._planner = script_planner or DeterministicComicScriptPlanner()
         self._renderer = image_generator or ProceduralEditorialImageGenerator()
         self._max_workers = max(1, max_workers)
+        self._is_live = is_live
 
     def panels_dir(self, document_id: str, chapter_index: int, style: ComicStyle, target_language: str) -> Path:
         safe_lang = re.sub(r"[^a-zA-Z0-9_-]", "", target_language.lower()) or "en"
@@ -569,6 +697,9 @@ class ComicGenerationPipeline:
 
         report("planning_script", 0, 0, 15)
 
+        if hasattr(self._renderer, "last_fallback_used"):
+            self._renderer.last_fallback_used = False  # type: ignore[attr-defined]
+
         script = self._planner.plan_chapter(
             document_title=document_title,
             chapter_index=chapter_index,
@@ -579,6 +710,14 @@ class ComicGenerationPipeline:
         )
         # Re-validate provenance defensively even if a custom planner was injected.
         validate_panel_provenance(script.panels, blocks)
+
+        planner_fallback = bool(getattr(self._planner, "last_fallback_used", False))
+        if self._is_live and self._planner.provider_name in {"deterministic", "mock-llm"}:
+            planner_fallback = True
+            logger.warning(
+                "Comic script generation is running in live mode with fallback planner '%s'.",
+                self._planner.provider_name,
+            )
 
         total_panels = len(script.panels)
         out_dir = self.panels_dir(document_id, chapter_index, style, target_language)
@@ -611,6 +750,14 @@ class ComicGenerationPipeline:
                 pct = 30 + int((completed / total_panels) * 65)
                 report("rendering_panels", completed, total_panels, pct)
 
+        renderer_fallback = bool(getattr(self._renderer, "last_fallback_used", False))
+        if self._is_live and self._renderer.provider_name in {"procedural-editorial", "mock-image"}:
+            renderer_fallback = True
+            logger.warning(
+                "Comic panel rendering is running in live mode with fallback renderer '%s'.",
+                self._renderer.provider_name,
+            )
+
         comic_panels = [
             ComicPanel(
                 panel_id=p.panel_id,
@@ -631,13 +778,33 @@ class ComicGenerationPipeline:
             target_language=target_language,
             continuity_bible=script.continuity_bible,
             panels=comic_panels,
+            fallback_used=planner_fallback or renderer_fallback,
         )
         report("ready", total_panels, total_panels, 100)
         return chapter
 
 
-def get_script_planner(api_key: str | None = None) -> ComicScriptPlanner:
+def get_script_planner(
+    api_key: str | None = None,
+    *,
+    llm_provider: LLMProvider | None = None,
+    is_live: bool = False,
+) -> ComicScriptPlanner:
+    if llm_provider is not None:
+        if llm_provider.provider_name == "mock-llm":
+            return DeterministicComicScriptPlanner()
+        return ProviderComicScriptPlanner(llm_provider, is_live=is_live)
     resolved = api_key if api_key is not None else os.environ.get("SARVAM_API_KEY")
     if resolved:
         return SarvamComicScriptPlanner(api_key=resolved)
     return DeterministicComicScriptPlanner()
+
+
+def get_comic_image_generator(
+    image_provider: ImageProvider | None = None,
+    *,
+    is_live: bool = False,
+) -> ComicImageGenerator:
+    if image_provider is not None and image_provider.provider_name != "mock-image":
+        return ProviderComicImageGenerator(image_provider, is_live=is_live)
+    return ProceduralEditorialImageGenerator()

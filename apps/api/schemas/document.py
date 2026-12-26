@@ -153,4 +153,21 @@ class TranslateBlockResponse(StrictModel):
     source_language: str
     target_language: str
     provider: Literal["sarvam-translate", "offline-fallback"]
+    fallback_used: bool = False
     note: str | None = None
+
+
+class FormulaSymbol(StrictModel):
+    symbol: str = Field(min_length=1, max_length=64)
+    meaning: str = Field(min_length=1, max_length=400)
+    source: Literal["context", "glossary", "llm"] = "context"
+
+
+class DecodeFormulaResponse(StrictModel):
+    document_id: str = Field(min_length=1)
+    block_id: str = Field(pattern=r"^ch\d{2,}_p\d{3,}$")
+    equation: str = Field(min_length=1)
+    summary: str = Field(min_length=1)
+    symbols: list[FormulaSymbol] = Field(min_length=1)
+    provider: str = Field(min_length=1)
+    fallback_used: bool = False

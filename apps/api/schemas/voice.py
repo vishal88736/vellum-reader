@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 AudioMode = Literal["verbatim", "podcast"]
+AudioJobStatus = Literal["queued", "generating", "ready", "failed"]
 
 
 class StrictVoiceModel(BaseModel):
@@ -36,7 +37,21 @@ class ChapterAudioResponse(StrictVoiceModel):
     audio_url: str = Field(min_length=1)
     duration_ms: int = Field(ge=0)
     provider: str = Field(min_length=1)
+    fallback_used: bool = False
     alignment: list[AudioAlignmentEntry] = Field(min_length=1)
+    updated_at: datetime
+
+
+class ChapterAudioJobResponse(StrictVoiceModel):
+    document_id: str = Field(min_length=1)
+    chapter_index: int = Field(ge=0)
+    mode: AudioMode
+    language: str = Field(min_length=2, max_length=16)
+    code_mix: bool = False
+    status: AudioJobStatus
+    progress: int = Field(ge=0, le=100)
+    error: str | None = None
+    track: ChapterAudioResponse | None = None
     updated_at: datetime
 
 
@@ -56,3 +71,11 @@ class AskAkshuResponse(StrictVoiceModel):
     audio_url: str = Field(min_length=1)
     duration_ms: int = Field(ge=0)
     provider: str = Field(min_length=1)
+    fallback_used: bool = False
+
+
+class TranscribeAudioResponse(StrictVoiceModel):
+    transcript: str
+    language_code: str = Field(min_length=2, max_length=16)
+    provider: str = Field(min_length=1)
+    fallback_used: bool = False

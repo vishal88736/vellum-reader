@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from akshara_api.config import Settings
 from akshara_api.main import create_app
 from schemas.document import UploadDocumentResponse
-from schemas.voice import AskAkshuResponse, ChapterAudioResponse
+from schemas.voice import AskAkshuResponse, ChapterAudioJobResponse, ChapterAudioResponse
 from services.voice import split_into_sentences
 from tests.test_ingest import StubIndicOCRAdapter, _build_two_column_pdf
 
@@ -38,13 +38,22 @@ def test_voice_verbatim_podcast_and_grounded_ask_akshu(tmp_path: Path) -> None:
     assert up.status_code == 202
     doc_id = UploadDocumentResponse.model_validate(up.json()).document_id
 
-    # 1. Verbatim narration with strict monotonic alignment manifest
+    # 1. Verbatim narration (async 202 job -> poll GET until ready)
     verb_resp = client.post(
         f"/v1/documents/{doc_id}/chapters/0/audio",
         json={"mode": "verbatim", "language": "en", "code_mix": False},
     )
-    assert verb_resp.status_code == 200
-    verbatim = ChapterAudioResponse.model_validate(verb_resp.json())
+    assert verb_resp.status_code == 202
+    ChapterAudioJobResponse.model_validate(verb_resp.json())
+
+    # BackgroundTasks finishes synchronously inside TestClient -> status is ready!
+    get_verb = client.get(f"/v1/documents/{doc_id}/chapters/0/audio?mode=verbatim&language=en")
+    assert get_verb.status_code == 200
+    verb_job = ChapterAudioJobResponse.model_validate(get_verb.json())
+    assert verb_job.status == "ready"
+    assert verb_job.progress == 100
+    assert verb_job.track is not None
+    verbatim = ChapterAudioResponse.model_validate(verb_job.track.model_dump())
     assert verbatim.mode == "verbatim"
     assert verbatim.duration_ms > 0
     assert len(verbatim.alignment) >= 5
@@ -53,11 +62,6 @@ def test_voice_verbatim_podcast_and_grounded_ask_akshu(tmp_path: Path) -> None:
         if idx > 0:
             assert entry.start_ms == verbatim.alignment[idx - 1].end_ms
     assert verbatim.alignment[-1].end_ms == verbatim.duration_ms
-
-    # Cached GET matches
-    get_verb = client.get(f"/v1/documents/{doc_id}/chapters/0/audio?mode=verbatim&language=en")
-    assert get_verb.status_code == 200
-    assert ChapterAudioResponse.model_validate(get_verb.json()).audio_url == verbatim.audio_url
 
     # Audio bytes are valid playable RIFF/WAVE
     wav_resp = client.get(verbatim.audio_url)
@@ -70,8 +74,15 @@ def test_voice_verbatim_podcast_and_grounded_ask_akshu(tmp_path: Path) -> None:
         f"/v1/documents/{doc_id}/chapters/0/audio",
         json={"mode": "podcast", "language": "hi", "code_mix": True},
     )
-    assert pod_resp.status_code == 200
-    podcast = ChapterAudioResponse.model_validate(pod_resp.json())
+    assert pod_resp.status_code == 202
+    ChapterAudioJobResponse.model_validate(pod_resp.json())
+
+    get_pod = client.get(f"/v1/documents/{doc_id}/chapters/0/audio?mode=podcast&language=hi&code_mix=true")
+    assert get_pod.status_code == 200
+    pod_job = ChapterAudioJobResponse.model_validate(get_pod.json())
+    assert pod_job.status == "ready"
+    assert pod_job.track is not None
+    podcast = pod_job.track
     assert podcast.mode == "podcast"
     assert podcast.code_mix is True
     speakers = {entry.speaker for entry in podcast.alignment}

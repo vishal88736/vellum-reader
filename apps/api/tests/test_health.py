@@ -43,3 +43,20 @@ def test_cors_blocks_untrusted_origin() -> None:
         },
     )
     assert "access-control-allow-origin" not in response.headers
+
+
+def test_cors_allows_expo_app_and_comma_separated_origins() -> None:
+    from akshara_api.config import Settings
+
+    expo_resp = client.options(
+        "/health",
+        headers={
+            "Origin": "https://akshara--preview.expo.app",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert expo_resp.status_code == 200
+    assert expo_resp.headers.get("access-control-allow-origin") == "https://akshara--preview.expo.app"
+
+    cfg = Settings(_env_file=None, CORS_ORIGINS="https://akshara.expo.app, http://localhost:8081")
+    assert cfg.cors_origins == ["https://akshara.expo.app", "http://localhost:8081"]

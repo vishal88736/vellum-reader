@@ -1,19 +1,19 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
-import os
 import uuid
 from pathlib import Path
 from typing import Annotated
 
-import httpx
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse
 
 from schemas.document import (
     EDITORIAL_COVER_COLORS,
     BlocksPageResponse,
+    DecodeFormulaResponse,
     DocumentListResponse,
     DocumentRecord,
     DocumentStatusResponse,
@@ -25,8 +25,10 @@ from schemas.document import (
     UploadDocumentResponse,
 )
 from services.ingest import DocumentIngestionPipeline
-from services.ocr import INDIC_BCP47_MAP
 from services.store import DocumentStore
+from services.voice import VoicePipelineService
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1/documents", tags=["documents"])
 
@@ -407,12 +409,6 @@ _OFFLINE_GLOSSARY: dict[str, dict[str, str]] = {
 }
 
 
-def _to_sarvam_lang(code: str) -> str:
-    if "-" in code:
-        return code
-    return INDIC_BCP47_MAP.get(code.lower(), "en-IN")
-
-
 @router.post("/{document_id}/translate-block", response_model=TranslateBlockResponse)
 async def translate_block(
     request: Request,
@@ -431,38 +427,42 @@ async def translate_block(
 
     src_lang = (payload.source_language or doc.detected_language or "en").lower().split("-")[0]
     tgt_lang = payload.target_language.lower().split("-")[0]
-    api_key = request.app.state.settings.sarvam_api_key or os.environ.get("SARVAM_API_KEY")
+    registry = request.app.state.provider_registry
+    is_live = registry.settings.akshara_provider_mode == "live"
+    translator = registry.translator
+    fallback_used = False
+    note: str | None = None
 
-    if api_key and src_lang != tgt_lang:
+    if translator is not None and src_lang != tgt_lang:
         try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                resp = await client.post(
-                    "https://api.sarvam.ai/translate",
-                    headers={
-                        "api-subscription-key": api_key,
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "input": source_text[:2000],
-                        "source_language_code": _to_sarvam_lang(src_lang),
-                        "target_language_code": _to_sarvam_lang(tgt_lang),
-                        "model": "sarvam-translate:v1",
-                    },
+            translated = await translator.translate_text(
+                source_text,
+                source_language=src_lang,
+                target_language=tgt_lang,
+            )
+            if translated:
+                return TranslateBlockResponse(
+                    document_id=document_id,
+                    block_id=payload.block_id,
+                    source_text=source_text,
+                    translated_text=translated,
+                    source_language=src_lang,
+                    target_language=tgt_lang,
+                    provider="sarvam-translate",
+                    fallback_used=False,
                 )
-                resp.raise_for_status()
-                translated = str(resp.json().get("translated_text", "")).strip()
-                if translated:
-                    return TranslateBlockResponse(
-                        document_id=document_id,
-                        block_id=payload.block_id,
-                        source_text=source_text,
-                        translated_text=translated,
-                        source_language=src_lang,
-                        target_language=tgt_lang,
-                        provider="sarvam-translate",
-                    )
-        except Exception:
-            pass
+            fallback_used = is_live
+            if is_live:
+                logger.warning("Sarvam translate returned empty text; using offline fallback.")
+        except Exception as exc:
+            fallback_used = is_live
+            note = f"Live translation failed ({exc}); served offline fallback."
+            if is_live:
+                logger.warning("Sarvam translate failed (%s); using offline fallback.", exc)
+    elif is_live and src_lang != tgt_lang and translator is None:
+        fallback_used = True
+        note = "SARVAM_API_KEY is missing in live mode; served offline fallback."
+        logger.warning("translate-block requested in live mode without SARVAM_API_KEY.")
 
     glossary = _OFFLINE_GLOSSARY.get(tgt_lang, {})
     normalized_key = source_text.strip(".,;:!?\"'()[]।").lower()
@@ -473,6 +473,9 @@ async def translate_block(
     else:
         translated = f"[{tgt_lang.upper()}] {source_text}"
 
+    if note is None and not registry.settings.sarvam_api_key:
+        note = "Offline preview — set SARVAM_API_KEY (or AKSHARA_SARVAM_API_KEY) for live Sarvam translation."
+
     return TranslateBlockResponse(
         document_id=document_id,
         block_id=payload.block_id,
@@ -481,9 +484,37 @@ async def translate_block(
         source_language=src_lang,
         target_language=tgt_lang,
         provider="offline-fallback",
-        note=(
-            None
-            if api_key
-            else "Offline preview — set AKSHARA_SARVAM_API_KEY / SARVAM_API_KEY for live Sarvam translation."
-        ),
+        fallback_used=fallback_used,
+        note=note,
+    )
+
+
+@router.post("/{document_id}/blocks/{block_id}/decode", response_model=DecodeFormulaResponse)
+async def decode_block_formula(
+    request: Request,
+    document_id: str,
+    block_id: str,
+) -> DecodeFormulaResponse:
+    store = _get_store(request)
+    if store.get_document_summary(document_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+
+    target = store.get_block(document_id, block_id)
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Block not found.")
+
+    chapter_blocks, _ = store.get_blocks(document_id, chapter=target.chapter_index, offset=0, limit=200)
+    idx = next((i for i, b in enumerate(chapter_blocks) if b.block_id == block_id), None)
+    surrounding = []
+    if idx is not None:
+        before = [b for b in chapter_blocks[:idx] if b.type in {"paragraph", "quote", "heading"}][-2:]
+        after = [b for b in chapter_blocks[idx + 1 :] if b.type in {"paragraph", "quote", "heading"}][:2]
+        surrounding = before + after
+
+    voice_pipeline: VoicePipelineService = request.app.state.voice_pipeline
+    return voice_pipeline.decode_formula(
+        document_id=document_id,
+        block_id=block_id,
+        equation=target.text,
+        surrounding_context=surrounding,
     )

@@ -1,43 +1,183 @@
 from __future__ import annotations
 
-from typing import Literal
+import json
+from pathlib import Path
+from typing import Annotated, Literal
 
-from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import AliasChoices, Field, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 ProviderMode = Literal["mock", "live"]
-LLMProviderName = Literal["gemini", "groq", "mock"]
-ImageProviderName = Literal["flux", "gemini", "mock"]
+LLMProviderName = Literal["sarvam", "gemini", "groq", "mock"]
+ImageProviderName = Literal["flux", "fal", "gemini", "mock"]
 IndicTTSProviderName = Literal["sarvam", "mock"]
-GlobalTTSProviderName = Literal["cartesia", "elevenlabs", "mock"]
+GlobalTTSProviderName = Literal["cartesia", "elevenlabs", "bulbul", "mock"]
 STTProviderName = Literal["sarvam", "groq", "mock"]
 
+_API_DIR = Path(__file__).resolve().parents[1]
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 
-class ProviderSettings(BaseSettings):
-    """Environment-driven provider configuration loaded from `.env`."""
+DEFAULT_DEV_ORIGINS: list[str] = [
+    "http://localhost:8081",
+    "http://127.0.0.1:8081",
+    "http://localhost:19006",
+    "http://127.0.0.1:19006",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+]
+
+DEFAULT_DEV_ORIGIN_REGEX = (
+    r"^https?://("
+    r"localhost|"
+    r"127\.0\.0\.1|"
+    r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
+    r"192\.168\.\d{1,3}\.\d{1,3}|"
+    r"172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}"
+    r")(:\d+)?$"
+    r"|^https://([a-zA-Z0-9-]+\.)*expo\.app$"
+)
+
+
+class Settings(BaseSettings):
+    """Unified Akshara API + AI provider settings loaded from `.env` and `.env.local`.
+
+    Accepts both unprefixed (`SARVAM_API_KEY`, `BFL_API_KEY`, `FAL_KEY`, ...) and
+    `AKSHARA_*`-prefixed environment variables via Pydantic `AliasChoices`.
+    """
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(
+            ".env",
+            ".env.local",
+            str(_API_DIR / ".env"),
+            str(_API_DIR / ".env.local"),
+            str(_REPO_ROOT / ".env.local"),
+        ),
         env_file_encoding="utf-8",
         extra="ignore",
         populate_by_name=True,
     )
 
-    akshara_provider_mode: ProviderMode = Field(default="mock", alias="AKSHARA_PROVIDER_MODE")
-    llm_provider: LLMProviderName = Field(default="mock", alias="LLM_PROVIDER")
-    image_provider: ImageProviderName = Field(default="mock", alias="IMAGE_PROVIDER")
-    tts_indic_provider: IndicTTSProviderName = Field(default="mock", alias="TTS_INDIC_PROVIDER")
-    tts_global_provider: GlobalTTSProviderName = Field(default="mock", alias="TTS_GLOBAL_PROVIDER")
-    stt_provider: STTProviderName = Field(default="mock", alias="STT_PROVIDER")
+    # Core FastAPI service config
+    app_name: str = "Akshara API"
+    version: str = "0.1.0"
+    env: str = Field(default="development", validation_alias=AliasChoices("AKSHARA_ENV", "ENV"))
+    cors_origins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: list(DEFAULT_DEV_ORIGINS),
+        validation_alias=AliasChoices("AKSHARA_CORS_ORIGINS", "CORS_ORIGINS"),
+    )
 
-    # Optional provider API credentials
-    gemini_api_key: str | None = Field(default=None, alias="GEMINI_API_KEY")
-    groq_api_key: str | None = Field(default=None, alias="GROQ_API_KEY")
-    sarvam_api_key: str | None = Field(default=None, alias="SARVAM_API_KEY")
-    flux_api_key: str | None = Field(default=None, alias="FLUX_API_KEY")
-    cartesia_api_key: str | None = Field(default=None, alias="CARTESIA_API_KEY")
-    elevenlabs_api_key: str | None = Field(default=None, alias="ELEVENLABS_API_KEY")
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _parse_cors_origins(cls, value: object) -> list[str]:
+        if isinstance(value, list):
+            return [str(v).strip() for v in value if str(v).strip()]
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return list(DEFAULT_DEV_ORIGINS)
+            if raw.startswith("["):
+                parsed = json.loads(raw)
+                return [str(v).strip() for v in parsed if str(v).strip()]
+            return [item.strip() for item in raw.split(",") if item.strip()]
+        return list(DEFAULT_DEV_ORIGINS)
+    cors_origin_regex: str | None = Field(
+        default=DEFAULT_DEV_ORIGIN_REGEX,
+        validation_alias=AliasChoices("AKSHARA_CORS_ORIGIN_REGEX", "CORS_ORIGIN_REGEX"),
+    )
+    storage_dir: Path = Field(
+        default_factory=lambda: Path("data"),
+        validation_alias=AliasChoices("AKSHARA_STORAGE_DIR", "STORAGE_DIR"),
+    )
+    max_upload_mb: int = Field(
+        default=50,
+        ge=1,
+        le=200,
+        validation_alias=AliasChoices("AKSHARA_MAX_UPLOAD_MB", "MAX_UPLOAD_MB"),
+    )
+    allow_private_urls: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("AKSHARA_ALLOW_PRIVATE_URLS", "ALLOW_PRIVATE_URLS"),
+    )
+    pgvector_dsn: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("AKSHARA_PGVECTOR_DSN", "PGVECTOR_DSN"),
+    )
+
+    # Provider routing switches
+    akshara_provider_mode: ProviderMode = Field(
+        default="mock",
+        validation_alias=AliasChoices("AKSHARA_PROVIDER_MODE", "PROVIDER_MODE"),
+    )
+    llm_provider: LLMProviderName = Field(
+        default="mock",
+        validation_alias=AliasChoices("LLM_PROVIDER", "AKSHARA_LLM_PROVIDER"),
+    )
+    image_provider: ImageProviderName = Field(
+        default="mock",
+        validation_alias=AliasChoices("IMAGE_PROVIDER", "AKSHARA_IMAGE_PROVIDER"),
+    )
+    tts_indic_provider: IndicTTSProviderName = Field(
+        default="mock",
+        validation_alias=AliasChoices("TTS_INDIC_PROVIDER", "AKSHARA_TTS_INDIC_PROVIDER"),
+    )
+    tts_global_provider: GlobalTTSProviderName = Field(
+        default="mock",
+        validation_alias=AliasChoices("TTS_GLOBAL_PROVIDER", "AKSHARA_TTS_GLOBAL_PROVIDER"),
+    )
+    stt_provider: STTProviderName = Field(
+        default="mock",
+        validation_alias=AliasChoices("STT_PROVIDER", "AKSHARA_STT_PROVIDER"),
+    )
+
+    # Optional provider credentials (unprefixed or AKSHARA_*-prefixed)
+    sarvam_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("SARVAM_API_KEY", "AKSHARA_SARVAM_API_KEY"),
+    )
+    gemini_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GEMINI_API_KEY", "AKSHARA_GEMINI_API_KEY"),
+    )
+    groq_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GROQ_API_KEY", "AKSHARA_GROQ_API_KEY"),
+    )
+    bfl_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "BFL_API_KEY",
+            "FLUX_API_KEY",
+            "AKSHARA_BFL_API_KEY",
+            "AKSHARA_FLUX_API_KEY",
+        ),
+    )
+    fal_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("FAL_KEY", "AKSHARA_FAL_KEY"),
+    )
+    cartesia_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("CARTESIA_API_KEY", "AKSHARA_CARTESIA_API_KEY"),
+    )
+    elevenlabs_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("ELEVENLABS_API_KEY", "AKSHARA_ELEVENLABS_API_KEY"),
+    )
+
+    @property
+    def flux_api_key(self) -> str | None:
+        """Backwards-compatible alias for `bfl_api_key`."""
+        return self.bfl_api_key
 
 
-def get_provider_settings() -> ProviderSettings:
-    return ProviderSettings()
+# Backwards-compatible alias so existing imports keep working unchanged.
+ProviderSettings = Settings
+
+
+def get_settings() -> Settings:
+    return Settings()
+
+
+def get_provider_settings() -> Settings:
+    return Settings()

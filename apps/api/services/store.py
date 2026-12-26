@@ -15,7 +15,12 @@ from schemas.document import (
     DocumentSummary,
     ProcessingStage,
 )
-from schemas.voice import AudioMode, ChapterAudioResponse
+from schemas.voice import (
+    AudioJobStatus,
+    AudioMode,
+    ChapterAudioJobResponse,
+    ChapterAudioResponse,
+)
 
 
 def _utc_now() -> str:
@@ -109,6 +114,21 @@ class DocumentStore:
                     language TEXT NOT NULL,
                     code_mix INTEGER NOT NULL DEFAULT 0,
                     payload_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (document_id, chapter_index, mode, language, code_mix),
+                    FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS audio_jobs (
+                    document_id TEXT NOT NULL,
+                    chapter_index INTEGER NOT NULL,
+                    mode TEXT NOT NULL,
+                    language TEXT NOT NULL,
+                    code_mix INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL,
+                    progress INTEGER NOT NULL DEFAULT 0,
+                    error TEXT,
+                    track_json TEXT,
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (document_id, chapter_index, mode, language, code_mix),
                     FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
@@ -382,6 +402,110 @@ class DocumentStore:
             if not row:
                 return None
             return ChapterAudioResponse.model_validate_json(row["payload_json"])
+
+    def upsert_audio_job(
+        self,
+        document_id: str,
+        chapter_index: int,
+        *,
+        mode: AudioMode,
+        language: str,
+        code_mix: bool = False,
+        status: AudioJobStatus,
+        progress: int = 0,
+        error: str | None = None,
+        track: ChapterAudioResponse | None = None,
+    ) -> ChapterAudioJobResponse:
+        now = _utc_now()
+        norm_lang = language.lower()
+        track_json = track.model_dump_json() if track is not None else None
+        clamped = max(0, min(100, progress))
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO audio_jobs (
+                    document_id, chapter_index, mode, language, code_mix,
+                    status, progress, error, track_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(document_id, chapter_index, mode, language, code_mix) DO UPDATE SET
+                    status = excluded.status,
+                    progress = excluded.progress,
+                    error = excluded.error,
+                    track_json = COALESCE(excluded.track_json, audio_jobs.track_json),
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    document_id,
+                    chapter_index,
+                    mode,
+                    norm_lang,
+                    1 if code_mix else 0,
+                    status,
+                    clamped,
+                    error,
+                    track_json,
+                    now,
+                ),
+            )
+            if status in {"queued", "generating"} and track is None:
+                conn.execute(
+                    """
+                    UPDATE audio_jobs SET track_json = NULL
+                    WHERE document_id = ? AND chapter_index = ? AND mode = ? AND language = ? AND code_mix = ?
+                    """,
+                    (document_id, chapter_index, mode, norm_lang, 1 if code_mix else 0),
+                )
+        if track is not None:
+            self.save_chapter_audio(track)
+        return ChapterAudioJobResponse(
+            document_id=document_id,
+            chapter_index=chapter_index,
+            mode=mode,
+            language=norm_lang,
+            code_mix=code_mix,
+            status=status,
+            progress=clamped,
+            error=error,
+            track=track,
+            updated_at=datetime.fromisoformat(now),
+        )
+
+    def get_audio_job(
+        self,
+        document_id: str,
+        chapter_index: int,
+        *,
+        mode: AudioMode,
+        language: str,
+        code_mix: bool = False,
+    ) -> ChapterAudioJobResponse | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM audio_jobs
+                WHERE document_id = ? AND chapter_index = ? AND mode = ? AND language = ? AND code_mix = ?
+                """,
+                (document_id, chapter_index, mode, language.lower(), 1 if code_mix else 0),
+            ).fetchone()
+            if not row:
+                return None
+            track = (
+                ChapterAudioResponse.model_validate_json(row["track_json"])
+                if row["track_json"]
+                else None
+            )
+            return ChapterAudioJobResponse(
+                document_id=row["document_id"],
+                chapter_index=int(row["chapter_index"]),
+                mode=row["mode"],
+                language=row["language"],
+                code_mix=bool(row["code_mix"]),
+                status=row["status"],
+                progress=int(row["progress"]),
+                error=row["error"],
+                track=track,
+                updated_at=datetime.fromisoformat(row["updated_at"]),
+            )
 
     def upsert_comic_job(
         self,

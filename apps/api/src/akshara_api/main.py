@@ -1,14 +1,28 @@
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from akshara_api.config import Settings, get_settings
 from akshara_api.routes import comics_router, documents_router, voice_router
 from akshara_api.schemas import HealthResponse
-from services.comic import ComicGenerationPipeline, ComicImageGenerator, ComicScriptPlanner, get_script_planner
+from providers.router import build_provider_registry
+from services.comic import (
+    ComicGenerationPipeline,
+    ComicImageGenerator,
+    ComicScriptPlanner,
+    get_comic_image_generator,
+    get_script_planner,
+)
 from services.ingest import DocumentIngestionPipeline
 from services.ocr import OCRAdapter, get_ocr_adapter
 from services.store import DocumentStore
-from services.voice import DocumentRetriever, TTSProvider, VoicePipelineService
+from services.voice import DocumentRetriever, TTSProvider, VoicePipelineService, get_tts_provider
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(
@@ -21,33 +35,48 @@ def create_app(
     retriever: DocumentRetriever | None = None,
 ) -> FastAPI:
     cfg = settings or get_settings()
+    is_live = cfg.akshara_provider_mode == "live"
+    registry = build_provider_registry(cfg)
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        for warning in application.state.provider_registry.warnings:
+            logger.warning("Provider config warning: %s", warning)
+        yield
 
     application = FastAPI(
         title=cfg.app_name,
         version=cfg.version,
         docs_url="/docs",
         redoc_url="/redoc",
+        lifespan=lifespan,
     )
 
+    # Eagerly initialize app.state so TestClient(app) works both with and without `with`.
     storage_dir = cfg.storage_dir
     application.state.settings = cfg
+    application.state.provider_registry = registry
     application.state.document_store = DocumentStore(storage_dir / "akshara.db")
     application.state.ingestion_pipeline = DocumentIngestionPipeline(
         storage_dir,
-        ocr_adapter=ocr_adapter or get_ocr_adapter(cfg.sarvam_api_key),
+        ocr_adapter=ocr_adapter or get_ocr_adapter(ocr_provider=registry.ocr, is_live=is_live),
         allow_private_urls=cfg.allow_private_urls,
     )
     application.state.comic_pipeline = ComicGenerationPipeline(
         storage_dir,
-        script_planner=comic_planner or get_script_planner(cfg.sarvam_api_key),
-        image_generator=comic_image_generator,
+        script_planner=comic_planner or get_script_planner(llm_provider=registry.llm, is_live=is_live),
+        image_generator=comic_image_generator
+        or get_comic_image_generator(image_provider=registry.image, is_live=is_live),
+        is_live=is_live,
     )
     application.state.voice_pipeline = VoicePipelineService(
         storage_dir,
-        tts_provider=tts_provider,
+        tts_provider=tts_provider or get_tts_provider(tts_router=registry.tts_router, is_live=is_live),
         retriever=retriever,
-        sarvam_api_key=cfg.sarvam_api_key,
+        llm_provider=registry.llm,
+        embedding_provider=registry.embeddings,
         pgvector_dsn=cfg.pgvector_dsn,
+        is_live=is_live,
     )
 
     application.add_middleware(
@@ -65,6 +94,10 @@ def create_app(
             version=cfg.version,
             environment=cfg.env,
         )
+
+    @application.get("/v1/health/providers", tags=["system"])
+    async def health_providers() -> dict[str, object]:
+        return application.state.provider_registry.health_summary()
 
     @application.get("/", tags=["system"])
     async def root() -> dict[str, str]:

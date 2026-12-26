@@ -1,12 +1,20 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
+import json
+import re
 import wave
+import zipfile
+from typing import AsyncIterator, TypeVar
 
 import httpx
+from pydantic import BaseModel
 
-from providers.base import AlignmentSpan
+from providers.base import AlignmentSpan, OCRPageBlock
+
+SchemaT = TypeVar("SchemaT", bound=BaseModel)
 
 SARVAM_API_BASE = "https://api.sarvam.ai"
 
@@ -43,15 +51,182 @@ DEFAULT_BULBUL_V4_SPEAKERS: dict[str, str] = {
 
 
 class SarvamProvider:
-    """Sarvam AI adapter for Bulbul v4 Flash TTS and Saaras v4 STT (Indic + code-mixed speech)."""
+    """Unified Sarvam AI adapter across Bulbul v4 Flash TTS, Saaras v4 STT,
+    Sarvam Vision OCR, Sarvam Translate, Sarvam-105B LLM, and EmbeddingGemma 2.
+    """
 
     provider_name = "sarvam"
 
-    def __init__(self, api_key: str) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        base_url: str = SARVAM_API_BASE,
+        poll_interval_seconds: float = 2.0,
+        max_wait_seconds: float = 120.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
         self._api_key = api_key
+        self._base_url = base_url.rstrip("/")
+        self._poll_interval = poll_interval_seconds
+        self._max_wait = max_wait_seconds
+        self._transport = transport
 
     def _headers(self) -> dict[str, str]:
         return {"api-subscription-key": self._api_key}
+
+    def _to_bcp47(self, language: str | None, *, default: str = "en-IN") -> str:
+        if not language:
+            return default
+        norm = language.strip().lower().replace("_", "-")
+        if norm in {"hi-en", "en-hi", "enhi"}:
+            return "hi-IN"
+        if "-" in norm:
+            return language
+        return BCP47_LOCALE.get(norm, default)
+
+    async def generate_json(
+        self,
+        prompt: str,
+        schema: type[SchemaT],
+        system_prompt: str = "",
+    ) -> SchemaT:
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
+
+        async with httpx.AsyncClient(timeout=45.0, transport=self._transport) as client:
+            resp = await client.post(
+                f"{self._base_url}/v1/chat/completions",
+                headers={**self._headers(), "Content-Type": "application/json"},
+                json={
+                    "model": "sarvam-105b",
+                    "reasoning_effort": None,
+                    "messages": messages,
+                },
+            )
+            resp.raise_for_status()
+            raw = resp.json()["choices"][0]["message"].get("content") or ""
+        match = re.search(r"\{[\s\S]*\}", raw)
+        if not match:
+            raise ValueError("Sarvam-105B response did not contain JSON.")
+        return schema.model_validate_json(match.group(0))
+
+    async def stream_text(self, prompt: str, context: str = "") -> AsyncIterator[str]:
+        user_msg = f"Context:\n{context}\n\nQuestion:\n{prompt}" if context else prompt
+        async with httpx.AsyncClient(timeout=35.0, transport=self._transport) as client:
+            resp = await client.post(
+                f"{self._base_url}/v1/chat/completions",
+                headers={**self._headers(), "Content-Type": "application/json"},
+                json={
+                    "model": "sarvam-105b",
+                    "reasoning_effort": None,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": "You are Akshu, a strictly document-grounded reading companion.",
+                        },
+                        {"role": "user", "content": user_msg},
+                    ],
+                },
+            )
+            resp.raise_for_status()
+            text = resp.json()["choices"][0]["message"].get("content") or ""
+        for word in text.split(" "):
+            yield word + " "
+
+    async def translate_text(
+        self,
+        text: str,
+        source_language: str,
+        target_language: str,
+    ) -> str:
+        async with httpx.AsyncClient(timeout=20.0, transport=self._transport) as client:
+            resp = await client.post(
+                f"{self._base_url}/translate",
+                headers={**self._headers(), "Content-Type": "application/json"},
+                json={
+                    "input": text[:2000],
+                    "source_language_code": self._to_bcp47(source_language),
+                    "target_language_code": self._to_bcp47(target_language, default="hi-IN"),
+                    "model": "sarvam-translate:v1",
+                },
+            )
+            resp.raise_for_status()
+            return str(resp.json().get("translated_text", "")).strip()
+
+    async def extract_page_blocks(
+        self,
+        image_bytes: bytes,
+        hint_language: str | None = None,
+    ) -> list[OCRPageBlock]:
+        files = [("file", ("page.png", image_bytes, "image/png"))]
+        data = {
+            "language": self._to_bcp47(hint_language, default="en-IN"),
+            "output_format": "json",
+        }
+        async with httpx.AsyncClient(timeout=30.0, transport=self._transport) as client:
+            start_resp = await client.post(
+                f"{self._base_url}/doc-ai/v1/job/parse",
+                headers=self._headers(),
+                files=files,
+                data=data,
+            )
+            start_resp.raise_for_status()
+            job_id = start_resp.json()["job_id"]
+
+            terminal = {"completed", "partially_completed", "failed", "rejected"}
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + self._max_wait
+            status = "queued"
+            while loop.time() < deadline:
+                st_resp = await client.get(
+                    f"{self._base_url}/doc-ai/v1/job/{job_id}/status",
+                    headers=self._headers(),
+                )
+                st_resp.raise_for_status()
+                status = str(st_resp.json().get("status", "")).lower()
+                if status in terminal:
+                    break
+                await asyncio.sleep(self._poll_interval)
+
+            if status not in {"completed", "partially_completed"}:
+                raise RuntimeError(f"Sarvam Vision parse job {job_id} ended with status={status}")
+
+            dl_resp = await client.get(
+                f"{self._base_url}/doc-ai/v1/job/{job_id}/download-url",
+                headers=self._headers(),
+            )
+            dl_resp.raise_for_status()
+            archive_resp = await client.get(dl_resp.json()["url"])
+            archive_resp.raise_for_status()
+
+        blocks: list[OCRPageBlock] = []
+        with zipfile.ZipFile(io.BytesIO(archive_resp.content)) as zf:
+            for name in sorted(zf.namelist()):
+                if not name.endswith(".json"):
+                    continue
+                payload = json.loads(zf.read(name).decode("utf-8"))
+                for item in payload.get("blocks") or payload.get("elements") or []:
+                    text = str(item.get("text") or "").strip()
+                    if not text:
+                        continue
+                    raw_bbox = item.get("bbox")
+                    bbox: tuple[float, float, float, float] | None = None
+                    if isinstance(raw_bbox, (list, tuple)) and len(raw_bbox) == 4:
+                        coords = [max(0.0, min(1.0, float(v))) for v in raw_bbox]
+                        if coords[0] <= coords[2] and coords[1] <= coords[3]:
+                            bbox = (coords[0], coords[1], coords[2], coords[3])
+                    blocks.append(
+                        OCRPageBlock(
+                            type=str(item.get("type") or "paragraph").lower(),
+                            text=text,
+                            bbox=bbox,
+                            confidence=float(item.get("confidence", 1.0)),
+                        )
+                    )
+        return blocks
 
     async def synthesize_sentences(
         self,
@@ -73,10 +248,10 @@ class SarvamProvider:
         sample_rate = 22050
         cursor_samples = 0
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=30.0, transport=self._transport) as client:
             for idx, sentence in enumerate(sentences):
                 resp = await client.post(
-                    f"{SARVAM_API_BASE}/text-to-speech",
+                    f"{self._base_url}/text-to-speech",
                     headers={**self._headers(), "Content-Type": "application/json"},
                     json={
                         "text": sentence[:2400],
@@ -117,6 +292,9 @@ class SarvamProvider:
         self,
         audio_bytes: bytes,
         language_hint: str | None = None,
+        *,
+        filename: str = "clip.wav",
+        content_type: str = "audio/wav",
     ) -> str:
         norm = (language_hint or "hi").lower()
         is_codemix = norm in {"hi-en", "en-hi", "enhi"}
@@ -126,12 +304,22 @@ class SarvamProvider:
             "mode": "codemix" if is_codemix else "transcribe",
             "language_code": bcp47,
         }
-        async with httpx.AsyncClient(timeout=45.0) as client:
+        async with httpx.AsyncClient(timeout=45.0, transport=self._transport) as client:
             resp = await client.post(
-                f"{SARVAM_API_BASE}/speech-to-text",
+                f"{self._base_url}/speech-to-text",
                 headers=self._headers(),
                 data=data,
-                files={"file": ("clip.wav", audio_bytes, "audio/wav")},
+                files={"file": (filename, audio_bytes, content_type)},
             )
             resp.raise_for_status()
             return str(resp.json().get("transcript", "")).strip()
+
+    async def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        async with httpx.AsyncClient(timeout=25.0, transport=self._transport) as client:
+            resp = await client.post(
+                f"{self._base_url}/v2/embeddings",
+                headers={**self._headers(), "Content-Type": "application/json"},
+                json={"model": "embeddinggemma-2", "input": texts},
+            )
+            resp.raise_for_status()
+            return [list(item["embedding"]) for item in resp.json()["data"]]

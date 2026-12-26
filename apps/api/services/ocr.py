@@ -1,16 +1,17 @@
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import io
-import json
-import os
-import time
-import zipfile
+import logging
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
-import httpx
-
+from providers.base import OCRPageBlock, VisionOCRProvider
+from providers.sarvam import SarvamProvider
 from schemas.document import BBox, ContentBlockType
+
+logger = logging.getLogger(__name__)
 
 SARVAM_DOC_AI_BASE = "https://api.sarvam.ai"
 
@@ -30,6 +31,19 @@ INDIC_BCP47_MAP: dict[str, str] = {
     "or": "od-IN",
     "ur": "ur-IN",
 }
+
+_VALID_BLOCK_TYPES: frozenset[str] = frozenset(
+    {"heading", "paragraph", "equation", "table", "figure", "quote", "footnote"}
+)
+
+
+def _run_async(coro):
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
 
 
 @dataclass(slots=True)
@@ -122,8 +136,83 @@ class FallbackOCRAdapter:
         ]
 
 
-class SarvamVisionOCRAdapter:
-    """Multilingual Indic + English OCR adapter backed by Sarvam Vision (/doc-ai/v1/job/parse)."""
+def _ocr_blocks_to_raw(items: list[OCRPageBlock], page_number: int) -> list[RawLayoutBlock]:
+    blocks: list[RawLayoutBlock] = []
+    for item in items:
+        text = item.text.strip()
+        if not text:
+            continue
+        kind = item.type.lower()
+        block_type: ContentBlockType = kind if kind in _VALID_BLOCK_TYPES else "paragraph"  # type: ignore[assignment]
+        blocks.append(
+            RawLayoutBlock(
+                page_number=page_number,
+                chapter_index=0,
+                type=block_type,
+                text=text,
+                bbox=item.bbox,
+                is_from_ocr=True,
+            )
+        )
+    return blocks
+
+
+class ProviderVisionOCRAdapter:
+    """Bridges an async `providers.base.VisionOCRProvider` into the sync ingestion pipeline."""
+
+    def __init__(
+        self,
+        provider: VisionOCRProvider,
+        *,
+        is_live: bool = False,
+        fallback: OCRAdapter | None = None,
+    ) -> None:
+        self._provider = provider
+        self._is_live = is_live
+        self._fallback = fallback or FallbackOCRAdapter()
+        self.provider_name = provider.provider_name
+
+    def extract_blocks(
+        self,
+        image_bytes: bytes,
+        page_number: int,
+        language_hint: str | None = None,
+        mime_type: str = "image/png",
+    ) -> list[RawLayoutBlock]:
+        _ = mime_type
+        try:
+            items = _run_async(
+                self._provider.extract_page_blocks(image_bytes, hint_language=language_hint)
+            )
+            converted = _ocr_blocks_to_raw(items, page_number=page_number)
+            if converted:
+                return converted
+            if self._is_live:
+                logger.warning(
+                    "OCR provider '%s' returned zero blocks on page %d; falling back to %s.",
+                    self._provider.provider_name,
+                    page_number,
+                    self._fallback.provider_name,
+                )
+        except Exception as exc:
+            if self._is_live:
+                logger.warning(
+                    "OCR provider '%s' failed on page %d (%s); falling back to %s.",
+                    self._provider.provider_name,
+                    page_number,
+                    exc,
+                    self._fallback.provider_name,
+                )
+        return self._fallback.extract_blocks(
+            image_bytes,
+            page_number=page_number,
+            language_hint=language_hint,
+            mime_type=mime_type,
+        )
+
+
+class SarvamVisionOCRAdapter(ProviderVisionOCRAdapter):
+    """Thin delegate wrapping `providers.sarvam.SarvamProvider` (no duplicate HTTP logic)."""
 
     provider_name = "sarvam-vision"
 
@@ -135,112 +224,29 @@ class SarvamVisionOCRAdapter:
         poll_interval_seconds: float = 2.0,
         max_wait_seconds: float = 120.0,
     ) -> None:
-        self._api_key = api_key
-        self._base_url = base_url.rstrip("/")
-        self._poll_interval = poll_interval_seconds
-        self._max_wait = max_wait_seconds
-
-    def _to_bcp47(self, language_hint: str | None) -> str:
-        if not language_hint:
-            return "en-IN"
-        if "-" in language_hint:
-            return language_hint
-        return INDIC_BCP47_MAP.get(language_hint.lower(), "en-IN")
-
-    def extract_blocks(
-        self,
-        image_bytes: bytes,
-        page_number: int,
-        language_hint: str | None = None,
-        mime_type: str = "image/png",
-    ) -> list[RawLayoutBlock]:
-        headers = {"api-subscription-key": self._api_key}
-        ext = "png" if "png" in mime_type else "jpg"
-        files = [("file", (f"page_{page_number}.{ext}", image_bytes, mime_type))]
-        data = {
-            "language": self._to_bcp47(language_hint),
-            "output_format": "json",
-        }
-
-        with httpx.Client(timeout=30.0) as client:
-            start_resp = client.post(
-                f"{self._base_url}/doc-ai/v1/job/parse",
-                headers=headers,
-                files=files,
-                data=data,
-            )
-            start_resp.raise_for_status()
-            job_id = start_resp.json()["job_id"]
-
-            terminal = {"completed", "partially_completed", "failed", "rejected"}
-            deadline = time.monotonic() + self._max_wait
-            status = "queued"
-            while time.monotonic() < deadline:
-                st_resp = client.get(
-                    f"{self._base_url}/doc-ai/v1/job/{job_id}/status",
-                    headers=headers,
-                )
-                st_resp.raise_for_status()
-                status = str(st_resp.json().get("status", "")).lower()
-                if status in terminal:
-                    break
-                time.sleep(self._poll_interval)
-
-            if status not in {"completed", "partially_completed"}:
-                raise RuntimeError(f"Sarvam Vision parse job {job_id} ended with status={status}")
-
-            dl_resp = client.get(
-                f"{self._base_url}/doc-ai/v1/job/{job_id}/download-url",
-                headers=headers,
-            )
-            dl_resp.raise_for_status()
-            download_url = dl_resp.json()["url"]
-
-            archive_resp = client.get(download_url)
-            archive_resp.raise_for_status()
-
-        return self._parse_result_zip(archive_resp.content, page_number=page_number)
-
-    def _parse_result_zip(self, zip_bytes: bytes, page_number: int) -> list[RawLayoutBlock]:
-        blocks: list[RawLayoutBlock] = []
-        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-            for name in sorted(zf.namelist()):
-                if not name.endswith(".json"):
-                    continue
-                payload = json.loads(zf.read(name).decode("utf-8"))
-                raw_items = payload.get("blocks") or payload.get("elements") or []
-                for item in raw_items:
-                    text = str(item.get("text") or "").strip()
-                    if not text:
-                        continue
-                    raw_bbox = item.get("bbox")
-                    bbox: BBox | None = None
-                    if isinstance(raw_bbox, (list, tuple)) and len(raw_bbox) == 4:
-                        coords = [max(0.0, min(1.0, float(v))) for v in raw_bbox]
-                        if coords[0] <= coords[2] and coords[1] <= coords[3]:
-                            bbox = (coords[0], coords[1], coords[2], coords[3])
-                    kind = str(item.get("type") or "paragraph").lower()
-                    block_type: ContentBlockType = (
-                        kind
-                        if kind in {"heading", "paragraph", "equation", "table", "figure", "quote", "footnote"}
-                        else "paragraph"
-                    )
-                    blocks.append(
-                        RawLayoutBlock(
-                            page_number=page_number,
-                            chapter_index=0,
-                            type=block_type,
-                            text=text,
-                            bbox=bbox,
-                            is_from_ocr=True,
-                        )
-                    )
-        return blocks
+        super().__init__(
+            SarvamProvider(
+                api_key=api_key,
+                base_url=base_url,
+                poll_interval_seconds=poll_interval_seconds,
+                max_wait_seconds=max_wait_seconds,
+            ),
+            is_live=True,
+        )
+        self.provider_name = "sarvam-vision"
 
 
-def get_ocr_adapter(api_key: str | None = None) -> OCRAdapter:
-    """Return Sarvam Vision adapter when SARVAM_API_KEY is available, else offline fallback."""
-    resolved_key = api_key if api_key is not None else os.environ.get("SARVAM_API_KEY")
-    if resolved_key:
-        return SarvamVisionOCRAdapter(api_key=resolved_key)
+def get_ocr_adapter(
+    api_key: str | None = None,
+    *,
+    ocr_provider: VisionOCRProvider | None = None,
+    is_live: bool = False,
+) -> OCRAdapter:
+    """Wrap a unified `VisionOCRProvider` when supplied, else pick Sarvam Vision or fallback."""
+    if ocr_provider is not None:
+        if ocr_provider.provider_name == "mock-ocr":
+            return FallbackOCRAdapter()
+        return ProviderVisionOCRAdapter(ocr_provider, is_live=is_live)
+    if api_key:
+        return SarvamVisionOCRAdapter(api_key=api_key)
     return FallbackOCRAdapter()
