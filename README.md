@@ -166,9 +166,9 @@ Build profiles are configured in [apps/app/eas.json](apps/app/eas.json) and [app
 
 [.github/workflows/ci-deploy.yml](.github/workflows/ci-deploy.yml) runs JS/TS checks, Expo Web export, FastAPI `pytest`, and Docker image validation on every push and PR to `main`, then auto-deploys once these repo settings are configured in **GitHub → Settings → Secrets and variables → Actions**:
 
-- **AWS Backend auto-deploy (ECR → App Runner or ECS):**
+- **AWS Backend auto-deploy (ECR → Lightsail, App Runner, or ECS):**
   - Secret: `AWS_ROLE_ARN` (IAM role trusting GitHub OIDC)
-  - Variables: `AWS_REGION`, `AWS_ECR_REPOSITORY`, plus either `AWS_APP_RUNNER_SERVICE_ARN` or `AWS_ECS_CLUSTER` + `AWS_ECS_SERVICE`
+  - Variables: `AWS_REGION`, `AWS_ECR_REPOSITORY`, plus `AWS_LIGHTSAIL_SERVICE_NAME` (or `AWS_APP_RUNNER_SERVICE_ARN`, or `AWS_ECS_CLUSTER` + `AWS_ECS_SERVICE`)
   - Optional variable: `API_PUBLIC_URL` (runs `live_smoke.py --strict-live` after rollout)
 - **Expo Web auto-deploy:**
   - Secret: `EXPO_TOKEN`
