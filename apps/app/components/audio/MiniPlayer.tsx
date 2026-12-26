@@ -2,7 +2,7 @@ import { AkshuMascot } from "@akshara/akshu";
 import { formatTimeMs } from "@akshara/audio";
 import { colors, fontFamilies } from "@akshara/tokens";
 import { useRouter } from "expo-router";
-import { Platform, Pressable, Text, useWindowDimensions, View } from "react-native";
+import { Platform, Pressable, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { PauseIcon, PlayIcon } from "@/components/Icons";
 import { useAksharaStore } from "@/lib/store";
 
@@ -16,6 +16,21 @@ const serifFont = Platform.select({
   ios: fontFamilies.serif.native,
   android: fontFamilies.serif.android,
   default: fontFamilies.serif.web,
+});
+
+const PILL_SHADOW = Platform.select<ViewStyle>({
+  web: {
+    boxShadow: "0 8px 24px rgba(26,25,22,0.09)",
+    backdropFilter: "blur(16px)",
+    WebkitBackdropFilter: "blur(16px)",
+  } as ViewStyle,
+  default: {
+    shadowColor: "#1A1916",
+    shadowOpacity: 0.08,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 4,
+  },
 });
 
 export function MiniPlayer() {
@@ -33,24 +48,22 @@ export function MiniPlayer() {
 
   return (
     <View
-      style={{
-        backgroundColor: colors.ink,
-        borderTopWidth: isWide ? 1 : 0,
-        borderTopColor: "#2C2A25",
-        borderRadius: isWide ? 16 : 0,
-        marginHorizontal: isWide ? 20 : 0,
-        marginBottom: isWide ? 14 : 0,
-        overflow: "hidden",
-      }}
+      style={[
+        {
+          backgroundColor: "rgba(255, 253, 249, 0.88)",
+          borderRadius: 999,
+          marginHorizontal: isWide ? 24 : 16,
+          marginBottom: isWide ? 14 : 8,
+          borderWidth: 1,
+          borderColor: "rgba(26, 25, 22, 0.08)",
+          overflow: "hidden",
+        },
+        PILL_SHADOW,
+      ]}
     >
-      {/* Thin progress hairline */}
-      <View style={{ height: 3, backgroundColor: "#2E2C27", width: "100%" }}>
-        <View style={{ height: "100%", width: `${pct}%`, backgroundColor: colors.gold }} />
-      </View>
-
       <View
         className="flex-row items-center justify-between gap-2"
-        style={{ paddingHorizontal: 14, paddingVertical: 10 }}
+        style={{ paddingLeft: 10, paddingRight: 8, paddingVertical: 7 }}
       >
         <Pressable
           onPress={() => router.push(`/doc/${miniPlayer.documentId}?mode=listen`)}
@@ -68,37 +81,35 @@ export function MiniPlayer() {
               numberOfLines={1}
               style={{
                 fontFamily: serifFont,
-                fontSize: 13,
-                fontWeight: "700",
-                color: colors.nightInk,
+                fontSize: 13.5,
+                fontWeight: "600",
+                color: colors.ink,
               }}
             >
               {miniPlayer.documentTitle}
             </Text>
             <Text
               numberOfLines={1}
-              style={{ fontFamily: sansFont, fontSize: 10, color: "#B8B0A0" }}
+              style={{ fontFamily: sansFont, fontSize: 10.5, color: colors.mutedInk }}
             >
               {miniPlayer.mode === "podcast" ? "Podcast" : "Verbatim"} ·{" "}
               {formatTimeMs(miniPlayer.positionMs)} / {formatTimeMs(miniPlayer.durationMs)}
-              {miniPlayer.activeLine ? ` · ${miniPlayer.activeLine}` : ""}
             </Text>
           </View>
         </Pressable>
 
-        {/* Transport: Speed · -15s · Play/Pause · +15s */}
         <View className="flex-row items-center gap-1.5">
           <Pressable
             onPress={() => miniPlayer.controls?.cycleRate()}
             accessibilityLabel="Change playback speed"
             style={{
-              paddingHorizontal: 8,
-              paddingVertical: 5,
+              paddingHorizontal: 9,
+              paddingVertical: 6,
               borderRadius: 999,
-              backgroundColor: "#2C2A25",
+              backgroundColor: colors.cardBg,
             }}
           >
-            <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: colors.gold }}>
+            <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: colors.teal }}>
               {miniPlayer.playbackRate}×
             </Text>
           </Pressable>
@@ -107,47 +118,41 @@ export function MiniPlayer() {
             onPress={() => miniPlayer.controls?.skipBy(-15000)}
             accessibilityLabel="Skip back 15 seconds"
             style={{
-              paddingHorizontal: 7,
-              paddingVertical: 5,
+              paddingHorizontal: 8,
+              paddingVertical: 6,
               borderRadius: 999,
-              backgroundColor: "#2C2A25",
+              backgroundColor: colors.cardBg,
             }}
           >
-            <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: colors.nightInk }}>
+            <Text style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "600", color: colors.ink }}>
               -15s
             </Text>
           </Pressable>
 
           <Pressable
             onPress={() => miniPlayer.controls?.toggle()}
-            accessibilityLabel={miniPlayer.isPlaying ? "Pause audio" : "Play audio"}
+            accessibilityLabel={miniPlayer.isPlaying ? "Pause playback" : "Resume playback"}
             style={{
               width: 34,
               height: 34,
               borderRadius: 17,
-              backgroundColor: colors.terracotta,
+              backgroundColor: colors.teal,
               alignItems: "center",
               justifyContent: "center",
             }}
           >
-            {miniPlayer.isPlaying ? <PauseIcon size={15} /> : <PlayIcon size={15} />}
-          </Pressable>
-
-          <Pressable
-            onPress={() => miniPlayer.controls?.skipBy(15000)}
-            accessibilityLabel="Skip forward 15 seconds"
-            style={{
-              paddingHorizontal: 7,
-              paddingVertical: 5,
-              borderRadius: 999,
-              backgroundColor: "#2C2A25",
-            }}
-          >
-            <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: colors.nightInk }}>
-              +15s
-            </Text>
+            {miniPlayer.isPlaying ? (
+              <PauseIcon size={14} color={colors.surface} />
+            ) : (
+              <PlayIcon size={14} color={colors.surface} />
+            )}
           </Pressable>
         </View>
+      </View>
+
+      {/* Whisper-thin progress hairline */}
+      <View style={{ height: 2.5, backgroundColor: "#EAE3D5", width: "100%" }}>
+        <View style={{ height: "100%", width: `${pct}%`, backgroundColor: colors.teal }} />
       </View>
     </View>
   );

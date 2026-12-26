@@ -14,6 +14,7 @@ import {
   type ScrollViewInstance,
 } from "react-native";
 import Svg, { Circle, Line, Path, Polygon, Rect } from "react-native-svg";
+import { FallbackChip } from "@/components/FallbackChip";
 import { BookOpenIcon, CloseIcon, SparkleIcon } from "@/components/Icons";
 import {
   absoluteApiUrl,
@@ -304,14 +305,17 @@ export function ComicView({
         setError("Comic generation timed out.");
       } catch {
         // Fallback smoothly to grounded client comic chapter if API is offline.
-        const fallback = buildSampleComicChapter({
-          documentId,
-          documentTitle,
-          chapterIndex,
-          blocks,
-          style: chosenStyle,
-          targetLanguage,
-        });
+        const fallback = {
+          ...buildSampleComicChapter({
+            documentId,
+            documentTitle,
+            chapterIndex,
+            blocks,
+            style: chosenStyle,
+            targetLanguage,
+          }),
+          fallback_used: true,
+        };
         setComic(fallback);
         setProgress({
           rendered: fallback.panels.length,
@@ -577,6 +581,7 @@ export function ComicView({
             </View>
 
             <View className="flex-row items-center gap-2">
+              {comic?.fallback_used && <FallbackChip isNight={isNight} />}
               {isWide && comic && (
                 <Text style={{ fontFamily: sansFont, fontSize: 11, color: muted }}>
                   ← → navigate · Enter proof
@@ -720,9 +725,9 @@ export function ComicView({
                             ? "31.8%"
                             : "48.6%",
                       backgroundColor: cardBg,
-                      borderRadius: style === "webtoon" ? 12 : 16,
-                      borderWidth: isSelected ? 3 : 2,
-                      borderColor: isSelected ? colors.gold : border,
+                      borderRadius: style === "webtoon" ? 16 : 20,
+                      borderWidth: isSelected ? 2 : 1,
+                      borderColor: isSelected ? colors.gold : isNight ? "#33312C" : "#E6DEC9",
                       overflow: "hidden",
                     }}
                   >

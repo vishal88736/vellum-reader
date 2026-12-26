@@ -212,16 +212,16 @@ export default function VaultTabScreen() {
 
   return (
     <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: colors.parchment }}>
-      <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 110, alignItems: "center" }}>
-        <View style={{ width: "100%", maxWidth: 820, gap: 18 }}>
-          {/* Header */}
-          <View className="flex-row flex-wrap items-end justify-between gap-3">
-            <View style={{ gap: 4 }}>
-              <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", letterSpacing: 1.1, color: colors.terracotta }}>
-                VOCABULARY, SANDHI & CROSS-BOOK HIGHLIGHTS
-              </Text>
-              <Text style={{ fontFamily: serifFont, fontSize: 32, fontWeight: "700", color: colors.ink }}>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 18, paddingBottom: 132, alignItems: "center" }}>
+        <View style={{ width: "100%", maxWidth: 680, gap: 20 }}>
+          {/* Header matching Today serif rhythm */}
+          <View className="flex-row flex-wrap items-center justify-between gap-3">
+            <View style={{ gap: 2 }}>
+              <Text style={{ fontFamily: serifFont, fontSize: 36, fontWeight: "600", color: colors.ink, letterSpacing: -0.8 }}>
                 Vault
+              </Text>
+              <Text style={{ fontFamily: sansFont, fontSize: 12, color: colors.mutedInk }}>
+                Saved highlights, translations & spaced recall
               </Text>
             </View>
 
@@ -230,16 +230,14 @@ export default function VaultTabScreen() {
                 onPress={handleExportMarkdown}
                 disabled={filteredItems.length === 0}
                 style={{
-                  backgroundColor: colors.cardBg,
-                  borderWidth: 1,
-                  borderColor: "#D6CCBA",
+                  backgroundColor: "#EFE9DC",
                   paddingHorizontal: 14,
                   paddingVertical: 9,
                   borderRadius: 999,
                 }}
               >
-                <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.ink }}>
-                  Export Markdown
+                <Text style={{ fontFamily: sansFont, fontSize: 12.5, fontWeight: "600", color: colors.ink }}>
+                  Export .md
                 </Text>
               </Pressable>
 
@@ -248,70 +246,66 @@ export default function VaultTabScreen() {
                 disabled={vaultItems.length === 0}
                 className="flex-row items-center gap-1.5"
                 style={{
-                  backgroundColor: colors.teal,
+                  backgroundColor: colors.ink,
                   paddingHorizontal: 16,
                   paddingVertical: 9,
                   borderRadius: 999,
                 }}
               >
                 <SparkleIcon size={13} color={colors.gold} />
-                <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.surface }}>
-                  2-Min Review ({dueCards.length || vaultItems.length})
+                <Text style={{ fontFamily: sansFont, fontSize: 12.5, fontWeight: "700", color: colors.surface }}>
+                  Review ({dueCards.length || vaultItems.length})
                 </Text>
               </Pressable>
             </View>
           </View>
 
-          {/* Memory Restored % Hero */}
+          {/* Soft Sage Hero Card matching Today's Continue Reading family */}
           <View
             className="flex-row flex-wrap items-center gap-4"
             style={{
-              backgroundColor: colors.surface,
-              borderRadius: 20,
-              borderWidth: 1.5,
-              borderColor: colors.ink,
-              padding: 18,
+              backgroundColor: "#C0CBD0",
+              borderRadius: 24,
+              padding: 20,
             }}
           >
-            <AkshuMascot state={memoryRestored >= 75 ? "celebrating" : "reading"} size={64} animated={false} />
+            <AkshuMascot state={memoryRestored >= 75 ? "celebrating" : "reading"} size={66} animated={false} />
             <View style={{ flex: 1, minWidth: 180, gap: 6 }}>
               <View className="flex-row items-center justify-between">
-                <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", letterSpacing: 0.9, color: colors.mutedInk }}>
-                  MEMORY RESTORED %
+                <Text style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "700", letterSpacing: 1.0, color: "#3F4A4F" }}>
+                  MEMORY RESTORED
                 </Text>
-                <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.terracotta }}>
+                <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: "#3F4A4F" }}>
                   {streakDays}d streak
                 </Text>
               </View>
               <View className="flex-row items-baseline gap-2">
-                <Text style={{ fontFamily: serifFont, fontSize: 32, fontWeight: "700", color: colors.teal }}>
+                <Text style={{ fontFamily: serifFont, fontSize: 36, fontWeight: "600", color: colors.ink, letterSpacing: -0.6 }}>
                   {memoryRestored}%
                 </Text>
-                <Text style={{ fontFamily: sansFont, fontSize: 12, color: colors.mutedInk }}>
-                  across {vaultItems.length} card{vaultItems.length === 1 ? "" : "s"} · {dueCards.length} due now
+                <Text style={{ fontFamily: sansFont, fontSize: 12.5, color: "#434E53" }}>
+                  {vaultItems.length} saved · {dueCards.length} due
                 </Text>
               </View>
-              <View style={{ height: 7, borderRadius: 999, backgroundColor: colors.cardBg, overflow: "hidden" }}>
-                <View style={{ width: `${memoryRestored}%`, height: "100%", backgroundColor: colors.teal, borderRadius: 999 }} />
+              <View style={{ height: 6, borderRadius: 999, backgroundColor: "rgba(255,253,249,0.55)", overflow: "hidden" }}>
+                <View style={{ width: `${memoryRestored}%`, height: "100%", backgroundColor: colors.ink, borderRadius: 999 }} />
               </View>
             </View>
           </View>
 
-          {/* Full-Text Cross-Book Search */}
+          {/* Pill Search matching Journals screen */}
           <TextInput
             value={query}
             onChangeText={setQuery}
-            placeholder="Search across all highlights, Sandhi glosses, quotes, and books…"
+            placeholder="Search highlights, Sandhi glosses, or books…"
             placeholderTextColor={colors.mutedInk}
             style={{
-              backgroundColor: colors.surface,
-              borderRadius: 14,
-              borderWidth: 1.25,
-              borderColor: "#D6CCBA",
-              paddingHorizontal: 14,
-              paddingVertical: 11,
+              backgroundColor: "#EFEAE0",
+              borderRadius: 999,
+              paddingHorizontal: 18,
+              paddingVertical: 12,
               fontFamily: sansFont,
-              fontSize: 13,
+              fontSize: 14,
               color: colors.ink,
             }}
           />
@@ -346,11 +340,11 @@ export default function VaultTabScreen() {
                     key={item.id}
                     style={{
                       backgroundColor: colors.surface,
-                      borderRadius: 16,
-                      borderWidth: 1.5,
-                      borderColor: "#DFD6C5",
-                      padding: 16,
-                      gap: 9,
+                      borderRadius: 18,
+                      borderWidth: 1,
+                      borderColor: "#EAE3D5",
+                      padding: 18,
+                      gap: 10,
                     }}
                   >
                     <View className="flex-row flex-wrap items-center justify-between gap-2">

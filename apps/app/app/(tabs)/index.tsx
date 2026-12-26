@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AkshuMascot } from "@akshara/akshu";
 import type { DocumentSummary } from "@akshara/schema";
 import { colors, fontFamilies, lineHeights } from "@akshara/tokens";
@@ -9,11 +9,25 @@ import {
   Pressable,
   ScrollView,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
+  type ViewStyle,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { UploadIcon } from "@/components/Icons";
+import {
+  EditorialCoverArt,
+  MonogramCircle,
+  type EditorialArtVariant,
+} from "@/components/EditorialArt";
+import {
+  ArrowRightIcon,
+  BookmarkIcon,
+  ChevronRightIcon,
+  PlusIcon,
+  SearchIcon,
+  UploadIcon,
+} from "@/components/Icons";
 import {
   SAMPLE_DOCUMENTS,
   fetchDocumentBlocks,
@@ -21,7 +35,7 @@ import {
   fetchDocumentStatus,
   uploadDocumentFile,
 } from "@/lib/api";
-import { useAksharaStore, type ReaderMode } from "@/lib/store";
+import { useAksharaStore, toLocalDateKey, type ReaderMode } from "@/lib/store";
 import {
   downloadDocumentForOffline,
   getStorageQuotaSnapshot,
@@ -49,7 +63,30 @@ const STAGE_LABELS: Record<string, string> = {
   failed: "Ingestion failed",
 };
 
-export default function LibraryScreen() {
+const COVER_VARIANTS: EditorialArtVariant[] = [
+  "cells",
+  "sunrise_book",
+  "letter_a",
+  "neural",
+  "botanical",
+  "ribbon_paths",
+];
+
+const WEEKDAY_LABELS = ["S", "M", "T", "W", "T", "F", "S"] as const;
+const DARK_TOP_VARIANTS = new Set<EditorialArtVariant>(["cells", "ribbon_paths", "botanical"]);
+
+const CARD_SHADOW = Platform.select<ViewStyle>({
+  web: { boxShadow: "0 14px 26px rgba(26,25,22,0.16)" } as ViewStyle,
+  default: {
+    shadowColor: "#1A1916",
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 5,
+  },
+});
+
+export default function TodayScreen() {
   const { width } = useWindowDimensions();
   const isWide = width >= 768;
   const router = useRouter();
@@ -65,8 +102,42 @@ export default function LibraryScreen() {
   const offlineDocIds = useAksharaStore((s) => s.offlineDocIds);
   const setOfflineDocIds = useAksharaStore((s) => s.setOfflineDocIds);
   const markDocOffline = useAksharaStore((s) => s.markDocOffline);
+  const streakDays = useAksharaStore((s) => s.streakDays);
+  const readingHistory = useAksharaStore((s) => s.readingHistory);
+  const recordActivity = useAksharaStore((s) => s.recordActivity);
+  const progressByDoc = useAksharaStore((s) => s.progressByDoc);
+
+  const diaryDays = useMemo(() => {
+    const today = new Date();
+    const todayKey = toLocalDateKey(today);
+    return Array.from({ length: 7 }, (_, idx) => {
+      const offset = 6 - idx;
+      const dt = new Date(today.getFullYear(), today.getMonth(), today.getDate() - offset);
+      const key = toLocalDateKey(dt);
+      const entry = readingHistory[key];
+      const totalEvents = entry ? entry.docsOpened + entry.listens + entry.reviews : 0;
+      const artVariant =
+        totalEvents > 0
+          ? ((entry?.coverVariant as EditorialArtVariant | undefined) ??
+            COVER_VARIANTS[dt.getDate() % COVER_VARIANTS.length] ??
+            "cells")
+          : undefined;
+      return {
+        key,
+        label: WEEKDAY_LABELS[dt.getDay()] ?? "·",
+        day: dt.getDate(),
+        isToday: key === todayKey,
+        art: artVariant,
+        darkTop: artVariant ? DARK_TOP_VARIANTS.has(artVariant) : false,
+        totalEvents,
+      };
+    });
+  }, [readingHistory]);
 
   const [dragActive, setDragActive] = useState(false);
+  const [heroIdx, setHeroIdx] = useState(0);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
 
   useEffect(() => {
     const snap = getStorageQuotaSnapshot();
@@ -116,11 +187,9 @@ export default function LibraryScreen() {
             setTimeout(() => resetUploadJob(), 900);
             return;
           }
-          if (st.status === "failed") {
-            return;
-          }
+          if (st.status === "failed") return;
         } catch {
-          // keep polling briefly
+          // retry briefly
         }
       }
     },
@@ -184,14 +253,73 @@ export default function LibraryScreen() {
     });
   };
 
-  const openDocument = (doc: DocumentSummary, mode: ReaderMode = "read") => {
+  const openDocument = (doc: DocumentSummary, mode: ReaderMode = "read", coverVariant?: EditorialArtVariant) => {
     setActiveDocId(doc.id);
     setReaderMode(mode);
+    recordActivity("read", { docTitle: doc.title, coverVariant });
     router.push(`/doc/${doc.id}?mode=${mode}`);
   };
 
-  const hasLiveUploads = documents.some((d) => !d.id.startsWith("sample_"));
-  const shelfDocs = documents.length > 0 ? documents : SAMPLE_DOCUMENTS;
+  const shelfDocs: DocumentSummary[] = documents.length > 0 ? documents : SAMPLE_DOCUMENTS;
+  const fallbackDoc = SAMPLE_DOCUMENTS[0]!;
+  const primaryDoc = shelfDocs[0] ?? fallbackDoc;
+  const secondaryDoc = shelfDocs[1] ?? primaryDoc;
+  const heroDoc = shelfDocs[heroIdx % shelfDocs.length] ?? primaryDoc;
+  const heroArt = COVER_VARIANTS[heroIdx % COVER_VARIANTS.length] ?? "cells";
+
+  const filteredDocs = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return shelfDocs;
+    return shelfDocs.filter(
+      (d) =>
+        d.title.toLowerCase().includes(q) ||
+        d.author.toLowerCase().includes(q) ||
+        d.detected_language.toLowerCase().includes(q),
+    );
+  }, [query, shelfDocs]);
+
+  const collections = [
+    {
+      id: "daily",
+      label: "Daily",
+      bg: "#FCE9BE",
+      fg: colors.ink,
+      sunrise: true,
+      onPress: () => openDocument(primaryDoc, "read"),
+    },
+    {
+      id: "sanskrit",
+      label: "अक्षर",
+      bg: "#F6CEBA",
+      fg: "#7A341C",
+      sunrise: false,
+      onPress: () => openDocument(secondaryDoc, "read"),
+    },
+    {
+      id: "ml",
+      label: "ML",
+      bg: "#233F7B",
+      fg: colors.surface,
+      sunrise: false,
+      onPress: () => openDocument(primaryDoc, "comic"),
+    },
+    {
+      id: "audio",
+      label: "Vox",
+      bg: "#1D4D4F",
+      fg: colors.surface,
+      sunrise: false,
+      onPress: () => openDocument(primaryDoc, "listen"),
+    },
+    {
+      id: "vault",
+      label: "SRS",
+      bg: "#183B35",
+      fg: colors.surface,
+      sunrise: false,
+      onPress: () => router.push("/vault"),
+    },
+  ];
 
   const webDropProps =
     Platform.OS === "web"
@@ -220,132 +348,127 @@ export default function LibraryScreen() {
   return (
     <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: colors.parchment }}>
       <ScrollView
+        {...webDropProps}
         contentContainerStyle={{
-          paddingHorizontal: isWide ? 36 : 20,
-          paddingTop: 20,
-          paddingBottom: 48,
+          paddingHorizontal: isWide ? 40 : 20,
+          paddingTop: isWide ? 24 : 10,
+          paddingBottom: isWide ? 60 : 124,
           alignItems: "center",
         }}
       >
-        <View style={{ width: "100%", maxWidth: 920, gap: 26 }}>
-          {/* Page Header */}
-          <View className="flex-row flex-wrap items-end justify-between gap-4">
-            <View style={{ gap: 4 }}>
-              <Text
+        <View style={{ width: "100%", maxWidth: 680, gap: 28 }}>
+          {/* Top Bar matching uploaded screenshot: large serif Today + clean circular icons */}
+          <View className="flex-row items-center justify-between">
+            <Text
+              style={{
+                fontFamily: serifFont,
+                fontSize: isWide ? 42 : 36,
+                fontWeight: "600",
+                color: colors.ink,
+                letterSpacing: -0.9,
+                lineHeight: isWide ? 48 : 42,
+              }}
+            >
+              Today
+            </Text>
+
+            <View className="flex-row items-center gap-2.5">
+              <Pressable
+                onPress={() => setSearchOpen((o) => !o)}
+                accessibilityRole="button"
+                accessibilityLabel="Search library"
                 style={{
-                  fontFamily: sansFont,
-                  fontSize: 11,
-                  fontWeight: "700",
-                  letterSpacing: 1.1,
-                  color: colors.terracotta,
+                  width: 38,
+                  height: 38,
+                  borderRadius: 19,
+                  backgroundColor: searchOpen ? "#DCE4E0" : "transparent",
+                  alignItems: "center",
+                  justifyContent: "center",
                 }}
               >
-                AKSHARA · PERSONAL SHELF
-              </Text>
+                <SearchIcon size={20} color={colors.ink} />
+              </Pressable>
+              <Pressable
+                onPress={() => router.push("/vault")}
+                accessibilityRole="button"
+                accessibilityLabel="Open Akshu and Vault"
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 18,
+                  backgroundColor: "#EFE9DC",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  overflow: "hidden",
+                }}
+              >
+                <AkshuMascot state="idle" size={30} animated={false} />
+              </Pressable>
+            </View>
+          </View>
+
+          {searchOpen && (
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search titles, authors, or language…"
+              placeholderTextColor={colors.mutedInk}
+              autoFocus
+              style={{
+                backgroundColor: colors.cardBg,
+                borderRadius: 999,
+                paddingHorizontal: 18,
+                paddingVertical: 11,
+                fontFamily: sansFont,
+                fontSize: 14,
+                color: colors.ink,
+              }}
+            />
+          )}
+
+          {/* Active Upload / Drag State (only shown when active so resting screen stays serene) */}
+          {(uploadJob.active || dragActive) && (
+            <View
+              style={{
+                backgroundColor: colors.surface,
+                borderRadius: 22,
+                padding: 22,
+                alignItems: "center",
+                gap: 12,
+                borderWidth: 1,
+                borderStyle: uploadJob.active ? "solid" : "dashed",
+                borderColor: uploadJob.active ? "#D6CFC1" : colors.teal,
+              }}
+            >
+              <AkshuMascot state={uploadJob.active ? "thinking" : "idle"} size={84} animated />
               <Text
                 style={{
                   fontFamily: serifFont,
-                  fontSize: isWide ? 34 : 28,
-                  fontWeight: "700",
+                  fontSize: 18,
+                  fontWeight: "600",
                   color: colors.ink,
-                  lineHeight: isWide ? 40 : 34,
                 }}
               >
-                Library
+                {uploadJob.active ? uploadJob.fileName : "Drop PDF, EPUB, or scan to reflow"}
               </Text>
-            </View>
-
-            <Pressable
-              onPress={handlePickDocument}
-              className="flex-row items-center gap-2"
-              style={{
-                backgroundColor: colors.teal,
-                paddingHorizontal: 16,
-                paddingVertical: 10,
-                borderRadius: 999,
-              }}
-            >
-              <UploadIcon size={15} color={colors.surface} />
-              <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: colors.surface }}>
-                Add Document
-              </Text>
-            </Pressable>
-          </View>
-
-          {/* Dropzone / Empty State or Active Upload Progress State */}
-          <View
-            {...webDropProps}
-            style={{
-              backgroundColor: dragActive ? "#EFE8D9" : colors.surface,
-              borderRadius: 24,
-              borderWidth: 1.75,
-              borderStyle: uploadJob.active ? "solid" : "dashed",
-              borderColor: uploadJob.active
-                ? colors.teal
-                : dragActive
-                  ? colors.terracotta
-                  : "#C7BBA6",
-              paddingVertical: 28,
-              paddingHorizontal: 24,
-              alignItems: "center",
-              gap: 14,
-            }}
-          >
-            {uploadJob.active ? (
-              <>
-                <AkshuMascot state="thinking" size={108} animated />
-                <View style={{ alignItems: "center", gap: 6, width: "100%", maxWidth: 420 }}>
-                  <View
-                    style={{
-                      paddingHorizontal: 12,
-                      paddingVertical: 4,
-                      borderRadius: 999,
-                      backgroundColor: colors.cardBg,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontFamily: sansFont,
-                        fontSize: 11,
-                        fontWeight: "700",
-                        color: uploadJob.stage === "failed" ? colors.terracotta : colors.teal,
-                        letterSpacing: 0.6,
-                      }}
-                    >
-                      {uploadJob.stage.toUpperCase()} · {uploadJob.progressPercent}%
-                    </Text>
-                  </View>
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      fontFamily: serifFont,
-                      fontSize: 20,
-                      fontWeight: "700",
-                      color: colors.ink,
-                    }}
-                  >
-                    {uploadJob.fileName}
-                  </Text>
+              {uploadJob.active && (
+                <>
                   <Text
                     style={{
                       fontFamily: sansFont,
-                      fontSize: 13,
+                      fontSize: 12,
                       color: uploadJob.error ? colors.terracotta : colors.mutedInk,
-                      textAlign: "center",
                     }}
                   >
-                    {uploadJob.error || STAGE_LABELS[uploadJob.stage] || "Processing document…"}
+                    {uploadJob.error || STAGE_LABELS[uploadJob.stage] || "Processing…"}
                   </Text>
-
-                  {/* Progress bar */}
                   <View
                     style={{
                       width: "100%",
-                      height: 7,
+                      height: 5,
                       borderRadius: 999,
                       backgroundColor: colors.cardBg,
                       overflow: "hidden",
-                      marginTop: 6,
                     }}
                   >
                     <View
@@ -353,244 +476,458 @@ export default function LibraryScreen() {
                         width: `${Math.max(8, uploadJob.progressPercent)}%`,
                         height: "100%",
                         backgroundColor: uploadJob.stage === "failed" ? colors.terracotta : colors.teal,
-                        borderRadius: 999,
                       }}
                     />
                   </View>
-
                   {uploadJob.stage === "failed" && (
-                    <Pressable
-                      onPress={resetUploadJob}
-                      style={{
-                        marginTop: 8,
-                        paddingHorizontal: 14,
-                        paddingVertical: 7,
-                        borderRadius: 999,
-                        backgroundColor: colors.cardBg,
-                      }}
-                    >
-                      <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.ink }}>
+                    <Pressable onPress={resetUploadJob} style={{ paddingVertical: 4, paddingHorizontal: 12 }}>
+                      <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.teal }}>
                         Dismiss
                       </Text>
                     </Pressable>
                   )}
-                </View>
-              </>
-            ) : (
-              <>
-                <AkshuMascot state="idle" size={108} animated />
-                <View style={{ alignItems: "center", gap: 6, maxWidth: 460 }}>
-                  <Text
-                    style={{
-                      fontFamily: serifFont,
-                      fontSize: 22,
-                      fontWeight: "700",
-                      color: colors.ink,
-                      textAlign: "center",
-                    }}
-                  >
-                    Drop any book or research paper
-                  </Text>
-                  <Text
-                    style={{
-                      fontFamily: serifFont,
-                      fontSize: 15,
-                      lineHeight: Math.round(15 * lineHeights.indic),
-                      color: colors.mutedInk,
-                      textAlign: "center",
-                    }}
-                  >
-                    PDF, EPUB, or scanned pages — Akshara reflows multi-column layouts, Devanagari
-                    scripts, equations, and figures into calm reading modes.
-                  </Text>
-                </View>
-                <Pressable
-                  onPress={handlePickDocument}
-                  className="flex-row items-center gap-2"
-                  style={{
-                    backgroundColor: colors.ink,
-                    paddingHorizontal: 22,
-                    paddingVertical: 12,
-                    borderRadius: 999,
-                    marginTop: 4,
-                  }}
-                >
-                  <UploadIcon size={16} color={colors.surface} />
-                  <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: colors.surface }}>
-                    Choose PDF, EPUB, or Scan
-                  </Text>
-                </Pressable>
-              </>
-            )}
-          </View>
+                </>
+              )}
+            </View>
+          )}
 
-          {/* Minimalist Warm-Paper Book Spine Shelf */}
-          <View style={{ gap: 12 }}>
-            <Text
+          {/* === CONTINUE READING SAGE HERO CARD (matches screenshot 19-46-41) === */}
+          <View style={{ gap: 10 }}>
+            <View
               style={{
-                fontFamily: sansFont,
-                fontSize: 11,
-                fontWeight: "700",
-                letterSpacing: 1,
-                color: colors.mutedInk,
+                backgroundColor: "#C0CBD0",
+                borderRadius: 24,
+                paddingHorizontal: isWide ? 26 : 18,
+                paddingVertical: isWide ? 22 : 18,
+                gap: 14,
               }}
             >
-              {hasLiveUploads ? "YOUR LIBRARY" : "CURATED SAMPLE SHELF"}
-            </Text>
+              <View className="flex-row items-center justify-between">
+                <Text
+                  style={{
+                    fontFamily: sansFont,
+                    fontSize: 11,
+                    fontWeight: "700",
+                    letterSpacing: 1.0,
+                    color: "#3F4A4F",
+                  }}
+                >
+                  CONTINUE READING
+                </Text>
+                <Text
+                  style={{
+                    fontFamily: sansFont,
+                    fontSize: 12,
+                    fontWeight: "500",
+                    color: "#434E53",
+                  }}
+                >
+                  Page {Math.max(1, heroDoc.current_page)} of {Math.max(1, heroDoc.total_pages)}
+                </Text>
+              </View>
 
-            <View className="flex-row flex-wrap" style={{ gap: 14 }}>
-              {shelfDocs.map((doc) => {
-                const pct = Math.round(Math.max(0, Math.min(1, doc.progress)) * 100);
-                return (
-                  <Pressable
-                    key={doc.id}
-                    onPress={() => openDocument(doc, "read")}
-                    style={{
-                      flexBasis: isWide ? "48%" : "100%",
-                      flexGrow: 1,
-                      minWidth: isWide ? 290 : undefined,
+              <View className="flex-row items-center" style={{ gap: isWide ? 24 : 18 }}>
+                {/* Tilted white-bordered editorial sticker cover */}
+                <Pressable
+                  onPress={() => openDocument(heroDoc, "read")}
+                  style={[
+                    {
+                      padding: 4,
                       backgroundColor: colors.surface,
                       borderRadius: 16,
-                      borderWidth: 1.5,
-                      borderColor: "#DFD6C5",
-                      overflow: "hidden",
-                      flexDirection: "row",
+                      transform: [{ rotate: "-4deg" }],
+                    },
+                    CARD_SHADOW,
+                  ]}
+                >
+                  <EditorialCoverArt
+                    variant={heroArt}
+                    width={isWide ? 132 : 112}
+                    height={isWide ? 156 : 134}
+                    borderRadius={12}
+                  />
+                </Pressable>
+
+                <View style={{ flex: 1, gap: 6, minWidth: 0 }}>
+                  <Text
+                    style={{
+                      fontFamily: sansFont,
+                      fontSize: 12,
+                      fontWeight: "600",
+                      color: "#3F4A4F",
                     }}
                   >
-                    {/* Minimalist book spine strip */}
-                    <View
+                    {heroDoc.source_type.toUpperCase()} · {heroDoc.detected_language.toUpperCase()}
+                  </Text>
+                  <Text
+                    numberOfLines={3}
+                    style={{
+                      fontFamily: serifFont,
+                      fontSize: isWide ? 24 : 20,
+                      fontWeight: "600",
+                      color: colors.ink,
+                      lineHeight: isWide ? 29 : 25,
+                      letterSpacing: -0.3,
+                    }}
+                  >
+                    {heroDoc.title}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      fontFamily: sansFont,
+                      fontSize: 12,
+                      color: "#465156",
+                    }}
+                  >
+                    {heroDoc.author}
+                  </Text>
+
+                  <View style={{ flexDirection: "row", paddingTop: 6 }}>
+                    <Pressable
+                      onPress={() => openDocument(heroDoc, "read")}
+                      className="flex-row items-center gap-2"
                       style={{
-                        width: 18,
-                        backgroundColor: doc.cover_color,
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        paddingVertical: 16,
+                        backgroundColor: colors.ink,
+                        paddingHorizontal: 18,
+                        paddingVertical: 10,
+                        borderRadius: 999,
                       }}
                     >
-                      <View style={{ width: 8, height: 2, backgroundColor: "rgba(255,253,249,0.55)", borderRadius: 1 }} />
-                      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.gold }} />
-                      <View style={{ width: 8, height: 2, backgroundColor: "rgba(255,253,249,0.55)", borderRadius: 1 }} />
-                    </View>
+                      <Text
+                        style={{
+                          fontFamily: sansFont,
+                          fontSize: 13.5,
+                          fontWeight: "700",
+                          color: colors.surface,
+                        }}
+                      >
+                        Resume
+                      </Text>
+                      <ArrowRightIcon size={14} color={colors.surface} />
+                    </Pressable>
+                  </View>
+                </View>
+              </View>
+            </View>
 
-                    {/* Spine card body */}
-                    <View style={{ flex: 1, padding: 16, gap: 12 }}>
-                      <View className="flex-row items-start justify-between gap-2">
-                        <View style={{ flex: 1, gap: 3 }}>
-                          <Text
-                            numberOfLines={2}
-                            style={{
-                              fontFamily: serifFont,
-                              fontSize: 19,
-                              fontWeight: "700",
-                              color: colors.ink,
-                              lineHeight: Math.round(19 * 1.45),
-                            }}
-                          >
-                            {doc.title}
-                          </Text>
-                          <Text style={{ fontFamily: sansFont, fontSize: 12, color: colors.mutedInk }}>
-                            {doc.author} · {doc.source_type.toUpperCase()} · {Math.max(1, doc.total_pages)}p
-                          </Text>
-                        </View>
+            {/* Pagination dots */}
+            <View className="flex-row items-center justify-center gap-1.5">
+              {shelfDocs.slice(0, 5).map((d, i) => {
+                const active = i === heroIdx % shelfDocs.length;
+                return (
+                  <Pressable
+                    key={d.id}
+                    onPress={() => setHeroIdx(i)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Show ${d.title}`}
+                    style={{
+                      width: active ? 20 : 6,
+                      height: 6,
+                      borderRadius: 3,
+                      backgroundColor: active ? colors.ink : "#D6CEC0",
+                    }}
+                  />
+                );
+              })}
+            </View>
+          </View>
 
-                        {/* Detected language badge */}
-                        <View
+          {/* === YOUR COLLECTIONS (circular serif monograms + Add PDF) === */}
+          <View style={{ gap: 14 }}>
+            <View className="flex-row items-center justify-between">
+              <Pressable
+                onPress={() => router.push("/reader")}
+                className="flex-row items-center gap-1"
+              >
+                <Text
+                  style={{
+                    fontFamily: serifFont,
+                    fontSize: 22,
+                    fontWeight: "600",
+                    color: colors.ink,
+                    letterSpacing: -0.3,
+                  }}
+                >
+                  Your library
+                </Text>
+                <ChevronRightIcon size={18} color={colors.ink} />
+              </Pressable>
+
+              <Pressable
+                onPress={handlePickDocument}
+                className="flex-row items-center gap-1"
+                style={{ paddingVertical: 6, paddingHorizontal: 4 }}
+              >
+                <PlusIcon size={15} color={colors.teal} />
+                <Text
+                  style={{
+                    fontFamily: sansFont,
+                    fontSize: 13.5,
+                    fontWeight: "600",
+                    color: colors.teal,
+                  }}
+                >
+                  Add PDF
+                </Text>
+              </Pressable>
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 16, paddingRight: 12 }}
+            >
+              {collections.map((c) => (
+                <Pressable
+                  key={c.id}
+                  onPress={c.onPress}
+                  style={{ alignItems: "center", gap: 6 }}
+                >
+                  <MonogramCircle
+                    label={c.label}
+                    bg={c.bg}
+                    fg={c.fg}
+                    size={58}
+                    sunrise={c.sunrise}
+                  />
+                  <Text
+                    style={{
+                      fontFamily: sansFont,
+                      fontSize: 11,
+                      fontWeight: "600",
+                      color: colors.mutedInk,
+                    }}
+                  >
+                    {c.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+
+          {/* === READING DIARY 7-DAY MINI-ART STRIP === */}
+          <Pressable onPress={() => router.push("/vault")} style={{ gap: 12 }}>
+            <View className="flex-row items-center justify-between">
+              <Text
+                style={{
+                  fontFamily: serifFont,
+                  fontSize: 22,
+                  fontWeight: "600",
+                  color: colors.ink,
+                  letterSpacing: -0.3,
+                }}
+              >
+                Reading diary
+              </Text>
+              <View className="flex-row items-center gap-2">
+                <Text
+                  style={{
+                    fontFamily: sansFont,
+                    fontSize: 12,
+                    fontWeight: "600",
+                    color: colors.terracotta,
+                  }}
+                >
+                  {streakDays}d streak
+                </Text>
+                <ArrowRightIcon size={15} color={colors.ink} />
+              </View>
+            </View>
+
+            <View className="flex-row" style={{ gap: 8 }}>
+              {diaryDays.map((d) => (
+                <View key={d.key} style={{ flex: 1, alignItems: "center", gap: 6 }}>
+                  <Text
+                    style={{
+                      fontFamily: sansFont,
+                      fontSize: 10.5,
+                      fontWeight: d.isToday ? "800" : "600",
+                      color: d.isToday ? colors.teal : colors.mutedInk,
+                    }}
+                  >
+                    {d.label}
+                  </Text>
+                  <View
+                    style={{
+                      width: "100%",
+                      aspectRatio: 0.9,
+                      borderRadius: 10,
+                      overflow: "hidden",
+                      backgroundColor: d.art ? "transparent" : "#EFE9DD",
+                      borderWidth: d.isToday && !d.art ? 1.5 : !d.art ? 1 : 0,
+                      borderStyle: !d.art && !d.isToday ? "dashed" : "solid",
+                      borderColor: d.isToday ? colors.teal : "#D7CEBE",
+                      position: "relative",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    {d.art ? (
+                      <EditorialCoverArt
+                        variant={d.art}
+                        width="100%"
+                        aspectRatio={0.9}
+                        borderRadius={10}
+                      />
+                    ) : (
+                      <View
+                        style={{
+                          width: 5,
+                          height: 5,
+                          borderRadius: 3,
+                          backgroundColor: d.isToday ? colors.teal : "#CFC6B5",
+                          marginTop: 12,
+                        }}
+                      />
+                    )}
+                    <Text
+                      style={{
+                        position: "absolute",
+                        top: 5,
+                        left: 6,
+                        fontFamily: sansFont,
+                        fontSize: 10.5,
+                        fontWeight: "700",
+                        color: d.darkTop ? colors.surface : d.isToday ? colors.teal : colors.ink,
+                      }}
+                    >
+                      {d.day}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+          </Pressable>
+
+          {/* === FROM YOUR SHELF (borderless hairline-divided list with rounded square covers) === */}
+          <View style={{ gap: 6 }}>
+            <View className="flex-row items-center justify-between" style={{ paddingBottom: 8 }}>
+              <Text
+                style={{
+                  fontFamily: serifFont,
+                  fontSize: 22,
+                  fontWeight: "600",
+                  color: colors.ink,
+                  letterSpacing: -0.3,
+                }}
+              >
+                From your shelf
+              </Text>
+              <Pressable onPress={handlePickDocument} className="flex-row items-center gap-1">
+                <UploadIcon size={14} color={colors.mutedInk} />
+                <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "600", color: colors.mutedInk }}>
+                  Upload
+                </Text>
+              </Pressable>
+            </View>
+
+            <View>
+              {filteredDocs.map((doc, idx) => {
+                const art = COVER_VARIANTS[(idx + 1) % COVER_VARIANTS.length] ?? "cells";
+                const persisted = progressByDoc[doc.id];
+                const pct = Math.round(Math.max(0, Math.min(1, persisted?.ratio ?? doc.progress)) * 100);
+                const cached = offlineDocIds.includes(doc.id);
+
+                return (
+                  <View
+                    key={doc.id}
+                    style={{
+                      paddingVertical: 15,
+                      borderBottomWidth: idx < filteredDocs.length - 1 ? 1 : 0,
+                      borderBottomColor: "#EAE3D5",
+                    }}
+                  >
+                    <Pressable
+                      onPress={() => openDocument(doc, "read", art)}
+                      className="flex-row items-start"
+                      style={{ gap: 15 }}
+                    >
+                      <EditorialCoverArt
+                        variant={art}
+                        width={68}
+                        height={68}
+                        borderRadius={14}
+                      />
+
+                      <View style={{ flex: 1, gap: 5, minWidth: 0 }}>
+                        <Text
+                          numberOfLines={2}
                           style={{
-                            paddingHorizontal: 8,
-                            paddingVertical: 3,
-                            borderRadius: 6,
-                            backgroundColor: colors.cardBg,
-                            borderWidth: 1,
-                            borderColor: "#DED5C5",
+                            fontFamily: serifFont,
+                            fontSize: 17.5,
+                            fontWeight: "500",
+                            color: colors.ink,
+                            lineHeight: Math.round(17.5 * (doc.detected_language === "sa" ? lineHeights.indic : 1.32)),
+                            letterSpacing: -0.2,
                           }}
                         >
-                          <Text
-                            style={{
-                              fontFamily: sansFont,
-                              fontSize: 10,
-                              fontWeight: "700",
-                              color: colors.teal,
-                              letterSpacing: 0.7,
-                            }}
-                          >
-                            {doc.detected_language.toUpperCase()}
-                          </Text>
-                        </View>
-                      </View>
+                          {doc.title}
+                        </Text>
+                        <Text
+                          style={{
+                            fontFamily: sansFont,
+                            fontSize: 12,
+                            color: colors.mutedInk,
+                          }}
+                        >
+                          {doc.source_type.toUpperCase()} · {doc.detected_language.toUpperCase()} · {pct}% read
+                          {cached ? " · Offline" : ""}
+                        </Text>
 
-                      {/* Progress bar */}
-                      <View style={{ gap: 5 }}>
-                        <View className="flex-row items-center justify-between">
-                          <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: colors.mutedInk }}>
-                            PROGRESS
-                          </Text>
-                          <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: colors.teal }}>
-                            {pct}%
-                          </Text>
-                        </View>
-                        <View style={{ height: 5, borderRadius: 999, backgroundColor: colors.cardBg, overflow: "hidden" }}>
-                          <View style={{ width: `${pct}%`, height: "100%", backgroundColor: doc.cover_color, borderRadius: 999 }} />
-                        </View>
-                      </View>
-
-                      {/* Available modes: Reflow · Comic · Audio + Offline Pack toggle */}
-                      <View className="flex-row flex-wrap items-center justify-between gap-2">
-                        <View className="flex-row flex-wrap gap-2">
+                        {/* Quiet tonal mode links */}
+                        <View className="flex-row flex-wrap items-center gap-2" style={{ paddingTop: 2 }}>
                           {(
                             [
-                              { label: "Reflow", mode: "read" },
+                              { label: "Read", mode: "read" },
                               { label: "Comic", mode: "comic" },
-                              { label: "Audio", mode: "listen" },
+                              { label: "Listen", mode: "listen" },
                             ] as const
-                          ).map(({ label, mode }) => (
+                          ).map((m) => (
                             <Pressable
-                              key={mode}
-                              onPress={() => openDocument(doc, mode)}
+                              key={m.mode}
+                              onPress={() => openDocument(doc, m.mode)}
                               style={{
                                 paddingHorizontal: 10,
-                                paddingVertical: 5,
+                                paddingVertical: 4,
                                 borderRadius: 999,
-                                backgroundColor: mode === "read" ? colors.teal : colors.cardBg,
+                                backgroundColor: m.mode === "read" ? "#E5ECE8" : "#F1ECE1",
                               }}
                             >
                               <Text
                                 style={{
                                   fontFamily: sansFont,
                                   fontSize: 11,
-                                  fontWeight: "700",
-                                  color: mode === "read" ? colors.surface : colors.ink,
+                                  fontWeight: "600",
+                                  color: m.mode === "read" ? colors.teal : colors.ink,
                                 }}
                               >
-                                {label}
+                                {m.label}
                               </Text>
                             </Pressable>
                           ))}
                         </View>
-                        <Pressable
-                          onPress={() => void toggleOfflinePack(doc)}
-                          style={{
-                            paddingHorizontal: 9,
-                            paddingVertical: 4,
-                            borderRadius: 999,
-                            backgroundColor: offlineDocIds.includes(doc.id) ? "#E6EFEA" : "transparent",
-                            borderWidth: 1,
-                            borderColor: offlineDocIds.includes(doc.id) ? colors.teal : "#D6CCBA",
-                          }}
-                        >
-                          <Text
-                            style={{
-                              fontFamily: sansFont,
-                              fontSize: 10,
-                              fontWeight: "700",
-                              color: offlineDocIds.includes(doc.id) ? colors.teal : colors.mutedInk,
-                            }}
-                          >
-                            {offlineDocIds.includes(doc.id) ? "Offline ✓" : "Save Offline"}
-                          </Text>
-                        </Pressable>
                       </View>
-                    </View>
-                  </Pressable>
+
+                      <Pressable
+                        onPress={() => void toggleOfflinePack(doc)}
+                        accessibilityRole="button"
+                        accessibilityLabel={cached ? "Remove offline copy" : "Save offline"}
+                        style={{
+                          width: 36,
+                          height: 36,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <BookmarkIcon
+                          size={18}
+                          color={cached ? colors.teal : colors.mutedInk}
+                          strokeWidth={cached ? 2.2 : 1.7}
+                        />
+                      </Pressable>
+                    </Pressable>
+                  </View>
                 );
               })}
             </View>

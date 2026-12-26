@@ -1,0 +1,29 @@
+name: Deploy Akshara Web
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch: {}
+
+jobs:
+  build_and_deploy_web:
+    name: Export and Deploy Web
+    runs_on: linux-medium
+    steps:
+      - uses: eas/checkout
+      - uses: eas/use_npm_token
+      - name: Setup pnpm and install dependencies
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Build shared workspace packages
+        working_directory: ../..
+        run: |
+          pnpm --filter @akshara/tokens build
+          pnpm --filter @akshara/schema build
+      - name: Export Expo Web static bundle
+        env:
+          EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://api.akshara.app' }}
+        run: npx expo export --platform web --output-dir dist
+      - name: Deploy to Expo Hosting
+        run: npx eas-cli deploy --non-interactive --prod

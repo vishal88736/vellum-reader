@@ -13,7 +13,9 @@ import {
   type NativeSyntheticEvent,
   type ScrollViewInstance,
 } from "react-native";
+import { FallbackChip } from "@/components/FallbackChip";
 import { ExpandIcon, EyeIcon, GlobeIcon, SparkleIcon } from "@/components/Icons";
+import { EditorialCoverArt } from "@/components/EditorialArt";
 import { MilestoneSheet, type MilestoneData } from "@/components/MilestoneSheet";
 import { computeMemoryRestoredPercent } from "@akshara/schema";
 import { DecodeFormulaSheet } from "@/components/reader/DecodeFormulaSheet";
@@ -30,6 +32,7 @@ interface ReflowViewProps {
   documentId: string;
   documentTitle: string;
   sourceLanguage: string;
+  author?: string;
   blocks: ContentBlock[];
   onChromeVisibilityChange?: (visible: boolean) => void;
   peekOpen: boolean;
@@ -74,6 +77,7 @@ export function ReflowView({
   documentId,
   documentTitle,
   sourceLanguage,
+  author,
   blocks,
   onChromeVisibilityChange,
   peekOpen,
@@ -87,7 +91,14 @@ export function ReflowView({
   const setActiveBlockId = useAksharaStore((s) => s.setActiveBlockId);
   const updateProgress = useAksharaStore((s) => s.updateProgress);
 
-  const [formulaTarget, setFormulaTarget] = useState<{ equation: string; context: string } | null>(null);
+  const [formulaTarget, setFormulaTarget] = useState<{
+    blockId: string;
+    equation: string;
+    context: string;
+  } | null>(null);
+  const [translateFallback, setTranslateFallback] = useState(false);
+  const [decodeFallback, setDecodeFallback] = useState(false);
+  const fallbackUsed = translateFallback || decodeFallback;
   const [lightboxBlock, setLightboxBlock] = useState<ContentBlock | null>(null);
   const [translateTarget, setTranslateTarget] = useState<SelectionTarget | null>(null);
   const [drawerTab, setDrawerTab] = useState<"peek" | "translate">("peek");
@@ -204,13 +215,67 @@ export function ReflowView({
         scrollEventThrottle={32}
         style={{ flex: 1 }}
         contentContainerStyle={{
-          paddingHorizontal: isWide ? 40 : 20,
-          paddingTop: 24,
-          paddingBottom: 96,
+          paddingHorizontal: isWide ? 44 : 22,
+          paddingTop: 12,
+          paddingBottom: 128,
           alignItems: "center",
         }}
       >
-        <View style={{ width: "100%", maxWidth: isWide ? 680 : "100%", gap: 18 }}>
+        <View style={{ width: "100%", maxWidth: isWide ? 660 : "100%", gap: 20 }}>
+          {/* Editorial Hero Artwork + Centered Title Header matching uploaded screenshots */}
+          <View style={{ alignItems: "center", gap: 14, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: border }}>
+            <EditorialCoverArt
+              variant={sourceLanguage === "sa" || sourceLanguage === "hi" ? "sunrise_book" : "cells"}
+              width="100%"
+              height={isWide ? 210 : 176}
+              borderRadius={20}
+            />
+            <View style={{ alignItems: "center", gap: 6, paddingHorizontal: 8 }}>
+              <Text
+                style={{
+                  fontFamily: sansFont,
+                  fontSize: 11.5,
+                  fontWeight: "600",
+                  color: muted,
+                  letterSpacing: 0.8,
+                  textTransform: "uppercase",
+                }}
+              >
+                {sourceLanguage === "sa" ? "Sanskrit Digest" : "Akshara Editorial"}
+              </Text>
+              <Text
+                style={{
+                  fontFamily: bodyFont,
+                  fontSize: Math.round(typography.fontSize * (isWide ? 1.7 : 1.5)),
+                  lineHeight: Math.round(typography.fontSize * (isWide ? 1.7 : 1.5) * 1.24),
+                  fontWeight: "600",
+                  color: ink,
+                  textAlign: "center",
+                  letterSpacing: -0.5,
+                }}
+              >
+                {documentTitle}
+              </Text>
+              {author ? (
+                <Text
+                  style={{
+                    fontFamily: bodyFont,
+                    fontSize: 14,
+                    color: muted,
+                    textAlign: "center",
+                    marginTop: 2,
+                  }}
+                >
+                  {author}
+                </Text>
+              ) : null}
+              {fallbackUsed && (
+                <View style={{ marginTop: 4 }}>
+                  <FallbackChip isNight={isNight} />
+                </View>
+              )}
+            </View>
+          </View>
           {blocks.map((blk, idx) => {
             const isActive = activeBlock?.block_id === blk.block_id;
             const dimmed = typography.focusBeam && !isActive;
@@ -301,16 +366,17 @@ export function ReflowView({
                     onPress={() => {
                       handleSelectBlock(blk, idx);
                       setFormulaTarget({
+                        blockId: blk.block_id,
                         equation: blk.text,
                         context: `${prevText} ${nextText}`,
                       });
                     }}
                     style={{
                       backgroundColor: cardBg,
-                      borderRadius: 14,
-                      borderWidth: 1.25,
+                      borderRadius: 16,
+                      borderWidth: 1,
                       borderColor: isActive ? colors.gold : border,
-                      padding: 18,
+                      padding: 20,
                       alignItems: "center",
                       gap: 10,
                     }}
@@ -359,10 +425,10 @@ export function ReflowView({
                     }}
                     style={{
                       backgroundColor: surfaceBg,
-                      borderRadius: 14,
-                      borderWidth: 1.25,
+                      borderRadius: 16,
+                      borderWidth: 1,
                       borderColor: isActive ? colors.gold : border,
-                      padding: 12,
+                      padding: 14,
                       gap: 8,
                     }}
                   >
@@ -389,10 +455,10 @@ export function ReflowView({
                     }}
                     style={{
                       backgroundColor: surfaceBg,
-                      borderRadius: 14,
-                      borderWidth: 1.25,
+                      borderRadius: 16,
+                      borderWidth: 1,
                       borderColor: isActive ? colors.gold : border,
-                      padding: 12,
+                      padding: 14,
                       gap: 8,
                     }}
                   >
@@ -406,8 +472,8 @@ export function ReflowView({
                   </Pressable>
                 )}
 
-                {/* Compact active block action bar */}
-                {isActive && (
+                {/* Compact active block action bar (tucked off headings for calm opening hierarchy) */}
+                {isActive && blk.type !== "heading" && (
                   <View className="flex-row flex-wrap items-center gap-2" style={{ marginTop: 2 }}>
                     <Pressable
                       onPress={() => openPeek(blk)}
@@ -461,6 +527,7 @@ export function ReflowView({
                       documentTitle={documentTitle}
                       target={translateTarget}
                       isNight={isNight}
+                      onFallbackChange={setTranslateFallback}
                       onClose={() => setTranslateTarget(null)}
                     />
                   </View>
@@ -586,6 +653,7 @@ export function ReflowView({
                   documentTitle={documentTitle}
                   target={translateTarget}
                   isNight={isNight}
+                  onFallbackChange={setTranslateFallback}
                   onClose={() => setTranslateTarget(null)}
                 />
               ) : (
@@ -620,9 +688,12 @@ export function ReflowView({
       {/* Decode Formula Sheet */}
       <DecodeFormulaSheet
         visible={formulaTarget !== null}
+        documentId={documentId}
+        blockId={formulaTarget?.blockId ?? ""}
         equation={formulaTarget?.equation ?? ""}
         surroundingContext={formulaTarget?.context ?? ""}
         isNight={isNight}
+        onFallbackChange={setDecodeFallback}
         onClose={() => setFormulaTarget(null)}
       />
 

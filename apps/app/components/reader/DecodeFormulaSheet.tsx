@@ -1,14 +1,23 @@
+import { useEffect, useState } from "react";
+import { AkshuMascot } from "@akshara/akshu";
+import type { FormulaSymbol } from "@akshara/schema";
 import { colors, fontFamilies, lineHeights } from "@akshara/tokens";
-import { Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { FallbackChip } from "@/components/FallbackChip";
 import { CloseIcon, SparkleIcon } from "@/components/Icons";
+import { decodeFormulaBlock, isSampleDocument } from "@/lib/api";
 import { decodeFormulaSymbols } from "@/lib/formula";
+import { useIsOffline } from "@/services/offlineCache";
 
 interface DecodeFormulaSheetProps {
   visible: boolean;
+  documentId: string;
+  blockId: string;
   equation: string;
   surroundingContext: string;
   isNight: boolean;
   onClose: () => void;
+  onFallbackChange?: (used: boolean) => void;
 }
 
 const sansFont = Platform.select({
@@ -31,12 +40,62 @@ const monoFont = Platform.select({
 
 export function DecodeFormulaSheet({
   visible,
+  documentId,
+  blockId,
   equation,
   surroundingContext,
   isNight,
   onClose,
+  onFallbackChange,
 }: DecodeFormulaSheetProps) {
-  const symbols = decodeFormulaSymbols(equation, surroundingContext);
+  const isOffline = useIsOffline();
+  const [loading, setLoading] = useState(false);
+  const [summary, setSummary] = useState<string | null>(null);
+  const [symbols, setSymbols] = useState<FormulaSymbol[]>([]);
+  const [provider, setProvider] = useState<string>("offline-glossary");
+  const [fallbackUsed, setFallbackUsed] = useState(false);
+
+  useEffect(() => {
+    if (!visible || !equation) return;
+    let alive = true;
+
+    const localFallback = (markFallback: boolean) => {
+      const local = decodeFormulaSymbols(equation, surroundingContext);
+      if (!alive) return;
+      setSummary(null);
+      setSymbols(local);
+      setProvider("offline-glossary");
+      setFallbackUsed(markFallback);
+      onFallbackChange?.(markFallback);
+      setLoading(false);
+    };
+
+    if (isOffline || isSampleDocument(documentId) || !blockId) {
+      localFallback(false);
+      return;
+    }
+
+    setLoading(true);
+    decodeFormulaBlock(documentId, blockId)
+      .then((res) => {
+        if (!alive) return;
+        const used = Boolean(res.fallback_used);
+        setSummary(res.summary);
+        setSymbols(res.symbols);
+        setProvider(res.provider);
+        setFallbackUsed(used);
+        onFallbackChange?.(used);
+        setLoading(false);
+      })
+      .catch(() => {
+        localFallback(true);
+      });
+
+    return () => {
+      alive = false;
+    };
+  }, [blockId, documentId, equation, isOffline, onFallbackChange, surroundingContext, visible]);
+
   const sheetBg = isNight ? colors.nightSurface : colors.surface;
   const cardBg = isNight ? colors.nightBg : colors.cardBg;
   const ink = isNight ? colors.nightInk : colors.ink;
@@ -69,7 +128,7 @@ export function DecodeFormulaSheet({
             gap: 16,
           }}
         >
-          <View className="flex-row items-center justify-between">
+          <View className="flex-row items-center justify-between gap-2">
             <View className="flex-row items-center gap-2">
               <SparkleIcon size={16} color={colors.gold} />
               <Text
@@ -82,6 +141,7 @@ export function DecodeFormulaSheet({
               >
                 Decode Formula
               </Text>
+              {fallbackUsed && <FallbackChip isNight={isNight} />}
             </View>
             <Pressable
               onPress={onClose}
@@ -113,79 +173,120 @@ export function DecodeFormulaSheet({
             </Text>
           </View>
 
-          <ScrollView contentContainerStyle={{ gap: 10 }}>
-            <Text
-              style={{
-                fontFamily: sansFont,
-                fontSize: 11,
-                fontWeight: "700",
-                letterSpacing: 0.9,
-                color: muted,
-              }}
-            >
-              SYMBOL-BY-SYMBOL BREAKDOWN
-            </Text>
-
-            {symbols.map((entry) => (
-              <View
-                key={entry.symbol}
-                className="flex-row items-start gap-3"
-                style={{
-                  backgroundColor: cardBg,
-                  borderRadius: 12,
-                  padding: 12,
-                  borderWidth: 1,
-                  borderColor: border,
-                }}
-              >
+          {loading ? (
+            <View style={{ paddingVertical: 28, alignItems: "center", gap: 10 }}>
+              <AkshuMascot state="thinking" size={64} animated />
+              <ActivityIndicator size="small" color={colors.teal} />
+              <Text style={{ fontFamily: sansFont, fontSize: 12, color: muted }}>
+                Decoding symbols from surrounding context…
+              </Text>
+            </View>
+          ) : (
+            <ScrollView contentContainerStyle={{ gap: 10 }}>
+              {summary && (
                 <View
                   style={{
-                    minWidth: 42,
-                    paddingHorizontal: 8,
-                    paddingVertical: 6,
-                    borderRadius: 8,
-                    backgroundColor: colors.teal,
-                    alignItems: "center",
+                    backgroundColor: isNight ? "#242829" : "#EEF3F1",
+                    borderRadius: 12,
+                    padding: 12,
+                    borderLeftWidth: 3,
+                    borderLeftColor: colors.teal,
+                    gap: 4,
                   }}
                 >
                   <Text
                     style={{
-                      fontFamily: monoFont,
-                      fontSize: 14,
-                      fontWeight: "700",
-                      color: colors.surface,
-                    }}
-                  >
-                    {entry.symbol}
-                  </Text>
-                </View>
-                <View style={{ flex: 1, gap: 4 }}>
-                  <Text
-                    style={{
                       fontFamily: serifFont,
-                      fontSize: 15,
-                      lineHeight: Math.round(15 * lineHeights.indic),
+                      fontSize: 14.5,
+                      lineHeight: Math.round(14.5 * lineHeights.indic),
                       color: ink,
                     }}
                   >
-                    {entry.meaning}
+                    {summary}
                   </Text>
-                  <Text
-                    style={{
-                      fontFamily: sansFont,
-                      fontSize: 10,
-                      fontWeight: "700",
-                      color: entry.source === "context" ? colors.terracotta : muted,
-                      textTransform: "uppercase",
-                      letterSpacing: 0.7,
-                    }}
-                  >
-                    {entry.source === "context" ? "From surrounding context" : "Standard math glossary"}
+                  <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "600", color: muted }}>
+                    Decoded via {provider}
                   </Text>
                 </View>
-              </View>
-            ))}
-          </ScrollView>
+              )}
+
+              <Text
+                style={{
+                  fontFamily: sansFont,
+                  fontSize: 11,
+                  fontWeight: "700",
+                  letterSpacing: 0.9,
+                  color: muted,
+                }}
+              >
+                SYMBOL-BY-SYMBOL BREAKDOWN
+              </Text>
+
+              {symbols.map((entry) => (
+                <View
+                  key={entry.symbol}
+                  className="flex-row items-start gap-3"
+                  style={{
+                    backgroundColor: cardBg,
+                    borderRadius: 12,
+                    padding: 12,
+                    borderWidth: 1,
+                    borderColor: border,
+                  }}
+                >
+                  <View
+                    style={{
+                      minWidth: 42,
+                      paddingHorizontal: 8,
+                      paddingVertical: 6,
+                      borderRadius: 8,
+                      backgroundColor: colors.teal,
+                      alignItems: "center",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontFamily: monoFont,
+                        fontSize: 14,
+                        fontWeight: "700",
+                        color: colors.surface,
+                      }}
+                    >
+                      {entry.symbol}
+                    </Text>
+                  </View>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text
+                      style={{
+                        fontFamily: serifFont,
+                        fontSize: 15,
+                        lineHeight: Math.round(15 * lineHeights.indic),
+                        color: ink,
+                      }}
+                    >
+                      {entry.meaning}
+                    </Text>
+                    <Text
+                      style={{
+                        fontFamily: sansFont,
+                        fontSize: 10,
+                        fontWeight: "700",
+                        color: entry.source === "llm" ? colors.teal : entry.source === "context" ? colors.terracotta : muted,
+                        textTransform: "uppercase",
+                        letterSpacing: 0.7,
+                      }}
+                    >
+                      {entry.source === "llm"
+                        ? "Grounded AI explanation"
+                        : entry.source === "context"
+                          ? "From surrounding context"
+                          : "Standard math glossary"}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+            </ScrollView>
+          )}
         </Pressable>
       </Pressable>
     </Modal>

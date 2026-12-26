@@ -1,7 +1,7 @@
 import { AkshuMascot } from "@akshara/akshu";
 import { colors, fontFamilies } from "@akshara/tokens";
 import { Tabs, usePathname, useRouter, type Href } from "expo-router";
-import { Platform, Pressable, Text, useWindowDimensions, View } from "react-native";
+import { Platform, Pressable, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
   BookOpenIcon,
@@ -37,17 +37,17 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   {
     name: "index",
-    label: "Library",
+    label: "Today",
     href: "/",
     match: (p) => p === "/" || p === "/index",
-    Icon: LibraryIcon,
+    Icon: BookOpenIcon,
   },
   {
     name: "reader",
-    label: "Reader",
+    label: "Library",
     href: "/reader",
     match: (p) => p.startsWith("/reader"),
-    Icon: BookOpenIcon,
+    Icon: LibraryIcon,
   },
   {
     name: "audio",
@@ -65,6 +65,21 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
+const GLASS_SHADOW = Platform.select<ViewStyle>({
+  web: {
+    boxShadow: "0 12px 32px rgba(26,25,22,0.10), 0 2px 6px rgba(26,25,22,0.05)",
+    backdropFilter: "blur(18px)",
+    WebkitBackdropFilter: "blur(18px)",
+  } as ViewStyle,
+  default: {
+    shadowColor: "#1A1916",
+    shadowOpacity: 0.1,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 6,
+  },
+});
+
 export default function TabsLayout() {
   const { width } = useWindowDimensions();
   const isWide = width >= 768;
@@ -78,23 +93,23 @@ export default function TabsLayout() {
   if (isWide) {
     return (
       <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.parchment }}>
-        {/* Collapsible Left Navigation Rail */}
+        {/* Quiet warm-ivory editorial left rail matching uploaded screenshots */}
         <View
           style={{
-            width: collapsed ? 76 : 236,
-            backgroundColor: colors.cardBg,
+            width: collapsed ? 76 : 244,
+            backgroundColor: "#F5F0E6",
             borderRightWidth: 1,
-            borderRightColor: "#DED5C5",
-            paddingVertical: 18,
-            paddingHorizontal: collapsed ? 12 : 16,
+            borderRightColor: "#EAE3D5",
+            paddingVertical: 22,
+            paddingHorizontal: collapsed ? 12 : 18,
             justifyContent: "space-between",
           }}
         >
-          <View style={{ gap: 22 }}>
-            {/* Brand + collapse toggle */}
+          <View style={{ gap: 26 }}>
+            {/* Wordmark + collapse */}
             <View
               className="flex-row items-center justify-between"
-              style={{ paddingHorizontal: collapsed ? 4 : 4 }}
+              style={{ paddingHorizontal: 4 }}
             >
               {!collapsed && (
                 <View className="flex-row items-center gap-2.5">
@@ -103,10 +118,11 @@ export default function TabsLayout() {
                     <Text
                       style={{
                         fontFamily: serifFont,
-                        fontSize: 19,
+                        fontSize: 21,
                         fontWeight: "700",
                         color: colors.ink,
-                        lineHeight: 22,
+                        letterSpacing: -0.4,
+                        lineHeight: 24,
                       }}
                     >
                       Akshara
@@ -114,13 +130,13 @@ export default function TabsLayout() {
                     <Text
                       style={{
                         fontFamily: sansFont,
-                        fontSize: 9,
-                        fontWeight: "700",
+                        fontSize: 9.5,
+                        fontWeight: "600",
                         color: colors.mutedInk,
-                        letterSpacing: 1,
+                        letterSpacing: 1.1,
                       }}
                     >
-                      EDITORIAL READER
+                      अक्षरा · READER
                     </Text>
                   </View>
                 </View>
@@ -130,22 +146,22 @@ export default function TabsLayout() {
                 accessibilityRole="button"
                 accessibilityLabel={collapsed ? "Expand sidebar" : "Collapse sidebar"}
                 style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
+                  width: 34,
+                  height: 34,
+                  borderRadius: 17,
                   alignItems: "center",
                   justifyContent: "center",
-                  backgroundColor: colors.parchment,
+                  backgroundColor: "rgba(255,253,249,0.85)",
                   borderWidth: 1,
-                  borderColor: "#DED5C5",
+                  borderColor: "#E6DED0",
                 }}
               >
                 <PanelLeftIcon size={16} color={colors.teal} />
               </Pressable>
             </View>
 
-            {/* Primary destinations */}
-            <View style={{ gap: 6 }}>
+            {/* Primary destinations with soft sage active pill */}
+            <View style={{ gap: 5 }}>
               {NAV_ITEMS.map(({ name, label, href, match, Icon }) => {
                 const active = match(pathname);
                 return (
@@ -156,17 +172,18 @@ export default function TabsLayout() {
                     accessibilityState={{ selected: active }}
                     className="flex-row items-center gap-3"
                     style={{
-                      paddingVertical: 11,
-                      paddingHorizontal: collapsed ? 0 : 12,
+                      minHeight: 44,
+                      paddingVertical: 10,
+                      paddingHorizontal: collapsed ? 0 : 14,
                       justifyContent: collapsed ? "center" : "flex-start",
-                      borderRadius: 12,
-                      backgroundColor: active ? colors.teal : "transparent",
+                      borderRadius: 999,
+                      backgroundColor: active ? "#DCE4E0" : "transparent",
                     }}
                   >
                     <Icon
                       size={19}
-                      color={active ? colors.surface : colors.ink}
-                      strokeWidth={active ? 2.1 : 1.75}
+                      color={active ? colors.teal : colors.mutedInk}
+                      strokeWidth={active ? 2.15 : 1.7}
                     />
                     {!collapsed && (
                       <Text
@@ -174,8 +191,8 @@ export default function TabsLayout() {
                           flex: 1,
                           fontFamily: sansFont,
                           fontSize: 14,
-                          fontWeight: active ? "700" : "600",
-                          color: active ? colors.surface : colors.ink,
+                          fontWeight: active ? "700" : "500",
+                          color: active ? colors.tealDark : colors.ink,
                         }}
                       >
                         {label}
@@ -184,18 +201,18 @@ export default function TabsLayout() {
                     {!collapsed && name === "vault" && vaultCount > 0 && (
                       <View
                         style={{
-                          paddingHorizontal: 7,
+                          paddingHorizontal: 8,
                           paddingVertical: 2,
                           borderRadius: 999,
-                          backgroundColor: active ? colors.gold : colors.terracotta,
+                          backgroundColor: active ? colors.teal : "#E8E0D2",
                         }}
                       >
                         <Text
                           style={{
                             fontFamily: sansFont,
-                            fontSize: 10,
+                            fontSize: 10.5,
                             fontWeight: "700",
-                            color: active ? colors.ink : colors.surface,
+                            color: active ? colors.surface : colors.ink,
                           }}
                         >
                           {vaultCount}
@@ -208,37 +225,38 @@ export default function TabsLayout() {
             </View>
           </View>
 
-          {/* Footer link to /dev/akshu */}
+          {/* Subtle footer link */}
           <Pressable
             onPress={() => router.push("/dev/akshu")}
             className="flex-row items-center gap-2.5"
             style={{
-              paddingVertical: 10,
-              paddingHorizontal: collapsed ? 0 : 12,
+              minHeight: 40,
+              paddingVertical: 8,
+              paddingHorizontal: collapsed ? 0 : 14,
               justifyContent: collapsed ? "center" : "flex-start",
-              borderRadius: 12,
-              backgroundColor: colors.parchment,
+              borderRadius: 999,
+              backgroundColor: "rgba(255,253,249,0.7)",
               borderWidth: 1,
-              borderColor: "#DED5C5",
+              borderColor: "#E8E1D4",
             }}
           >
-            <SparkleIcon size={15} color={colors.terracotta} />
+            <SparkleIcon size={14} color={colors.terracotta} />
             {!collapsed && (
               <Text
                 style={{
                   fontFamily: sansFont,
                   fontSize: 12,
-                  fontWeight: "700",
-                  color: colors.ink,
+                  fontWeight: "600",
+                  color: colors.mutedInk,
                 }}
               >
-                /dev/akshu Lab
+                Akshu Lab
               </Text>
             )}
           </Pressable>
         </View>
 
-        {/* Centered Editorial Workspace + Persistent Bottom Mini-Player */}
+        {/* Centered Editorial Workspace + Floating Mini-Player */}
         <View style={{ flex: 1, backgroundColor: colors.parchment }}>
           <View style={{ flex: 1 }}>
             <Tabs
@@ -247,8 +265,8 @@ export default function TabsLayout() {
                 tabBarStyle: { display: "none" },
               }}
             >
-              <Tabs.Screen name="index" options={{ title: "Library" }} />
-              <Tabs.Screen name="reader" options={{ title: "Reader" }} />
+              <Tabs.Screen name="index" options={{ title: "Today" }} />
+              <Tabs.Screen name="reader" options={{ title: "Library" }} />
               <Tabs.Screen name="audio" options={{ title: "Audio" }} />
               <Tabs.Screen name="vault" options={{ title: "Vault" }} />
             </Tabs>
@@ -259,79 +277,95 @@ export default function TabsLayout() {
     );
   }
 
-  /* Mobile (< 768px): crisp 4-tab bottom bar on #FAF6EE with #1D4D4F active indicators */
+  /* Mobile (< 768px): Floating frosted pill navigation dock matching uploaded screenshots */
   return (
     <Tabs
       screenOptions={{ headerShown: false }}
       tabBar={({ state }) => (
-        <View>
+        <View
+          pointerEvents="box-none"
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: 0,
+          }}
+        >
           <MiniPlayer />
           <SafeAreaView
             edges={["bottom"]}
+            pointerEvents="box-none"
             style={{
-              backgroundColor: colors.parchment,
-              borderTopWidth: 1,
-              borderTopColor: "#DFD6C5",
+              paddingHorizontal: 16,
+              paddingBottom: 8,
             }}
           >
-          <View className="flex-row items-center justify-around" style={{ paddingTop: 8, paddingBottom: 8 }}>
-            {state.routes.map((route, index) => {
-              const meta = NAV_ITEMS.find((i) => i.name === route.name);
-              if (!meta) return null;
-              const isFocused = state.index === index;
-              const Icon = meta.Icon;
+            <View
+              className="flex-row items-center justify-between"
+              style={[
+                {
+                  backgroundColor: "rgba(255, 253, 249, 0.88)",
+                  borderRadius: 999,
+                  paddingHorizontal: 8,
+                  paddingVertical: 6,
+                  borderWidth: 1,
+                  borderColor: "rgba(26, 25, 22, 0.08)",
+                },
+                GLASS_SHADOW,
+              ]}
+            >
+              {state.routes.map((route, index) => {
+                const meta = NAV_ITEMS.find((i) => i.name === route.name);
+                if (!meta) return null;
+                const isFocused = state.index === index;
+                const Icon = meta.Icon;
 
-              return (
-                <Pressable
-                  key={route.key}
-                  onPress={() => {
-                    if (!isFocused) {
-                      router.navigate(meta.href);
-                    }
-                  }}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: isFocused }}
-                  style={{
-                    flex: 1,
-                    alignItems: "center",
-                    gap: 4,
-                    paddingVertical: 4,
-                  }}
-                >
-                  <View
-                    style={{
-                      width: 28,
-                      height: 3,
-                      borderRadius: 2,
-                      backgroundColor: isFocused ? colors.teal : "transparent",
-                      marginBottom: 2,
+                return (
+                  <Pressable
+                    key={route.key}
+                    onPress={() => {
+                      if (!isFocused) {
+                        router.navigate(meta.href);
+                      }
                     }}
-                  />
-                  <Icon
-                    size={20}
-                    color={isFocused ? colors.teal : colors.mutedInk}
-                    strokeWidth={isFocused ? 2.2 : 1.7}
-                  />
-                  <Text
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: isFocused }}
                     style={{
-                      fontFamily: sansFont,
-                      fontSize: 11,
-                      fontWeight: isFocused ? "700" : "500",
-                      color: isFocused ? colors.teal : colors.mutedInk,
+                      flex: 1,
+                      minHeight: 46,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 2,
+                      borderRadius: 999,
+                      backgroundColor: isFocused ? "rgba(220, 228, 224, 0.92)" : "transparent",
+                      paddingVertical: 6,
                     }}
                   >
-                    {meta.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+                    <Icon
+                      size={19}
+                      color={isFocused ? colors.teal : colors.ink}
+                      strokeWidth={isFocused ? 2.15 : 1.75}
+                    />
+                    <Text
+                      style={{
+                        fontFamily: sansFont,
+                        fontSize: 10.5,
+                        fontWeight: isFocused ? "700" : "500",
+                        color: isFocused ? colors.teal : colors.ink,
+                      }}
+                    >
+                      {meta.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
           </SafeAreaView>
         </View>
       )}
     >
-      <Tabs.Screen name="index" options={{ title: "Library" }} />
-      <Tabs.Screen name="reader" options={{ title: "Reader" }} />
+      <Tabs.Screen name="index" options={{ title: "Today" }} />
+      <Tabs.Screen name="reader" options={{ title: "Library" }} />
       <Tabs.Screen name="audio" options={{ title: "Audio" }} />
       <Tabs.Screen name="vault" options={{ title: "Vault" }} />
     </Tabs>

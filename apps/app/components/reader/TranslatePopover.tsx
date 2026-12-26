@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { TranslateBlockResponse } from "@akshara/schema";
 import { colors, fontFamilies, lineHeights } from "@akshara/tokens";
 import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
+import { FallbackChip } from "@/components/FallbackChip";
 import { BookmarkIcon, CloseIcon, GlobeIcon } from "@/components/Icons";
 import { translateBlockSelection } from "@/lib/api";
 import { useAksharaStore } from "@/lib/store";
@@ -21,6 +22,7 @@ interface TranslatePopoverProps {
   target: SelectionTarget | null;
   isNight: boolean;
   onClose: () => void;
+  onFallbackChange?: (used: boolean) => void;
 }
 
 const TARGET_LANGS = [
@@ -50,6 +52,7 @@ export function TranslatePopover({
   target,
   isNight,
   onClose,
+  onFallbackChange,
 }: TranslatePopoverProps) {
   const targetLanguage = useAksharaStore((s) => s.targetLanguage);
   const setTargetLanguage = useAksharaStore((s) => s.setTargetLanguage);
@@ -72,7 +75,9 @@ export function TranslatePopover({
       targetLanguage,
     })
       .then((res) => {
-        if (alive) setResult(res);
+        if (!alive) return;
+        setResult(res);
+        onFallbackChange?.(Boolean(res.fallback_used));
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -80,7 +85,7 @@ export function TranslatePopover({
     return () => {
       alive = false;
     };
-  }, [documentId, target, targetLanguage]);
+  }, [documentId, onFallbackChange, target, targetLanguage]);
 
   if (!target) return null;
 
@@ -119,7 +124,7 @@ export function TranslatePopover({
         gap: 10,
       }}
     >
-      <View className="flex-row items-center justify-between">
+      <View className="flex-row items-center justify-between gap-2">
         <View className="flex-row items-center gap-1.5">
           <GlobeIcon size={14} color={colors.teal} />
           <Text
@@ -133,6 +138,7 @@ export function TranslatePopover({
           >
             BILINGUAL TRANSLATE
           </Text>
+          {result?.fallback_used && <FallbackChip isNight={isNight} />}
         </View>
         <Pressable onPress={onClose} accessibilityLabel="Close translation popover">
           <CloseIcon size={14} color={muted} />

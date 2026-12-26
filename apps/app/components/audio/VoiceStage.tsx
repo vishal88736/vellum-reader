@@ -7,9 +7,21 @@ import {
   nextPlaybackSpeed,
   useAksharaAudio,
 } from "@akshara/audio";
-import type { AskAkshuResponse, AudioMode, ChapterAudioResponse, ContentBlock } from "@akshara/schema";
+import type {
+  AskAkshuResponse,
+  AudioJobStatus,
+  AudioMode,
+  ChapterAudioResponse,
+  ContentBlock,
+} from "@akshara/schema";
 import { colors, fontFamilies, lineHeights } from "@akshara/tokens";
 import Slider from "@react-native-community/slider";
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from "expo-audio";
 import {
   ActivityIndicator,
   Platform,
@@ -22,14 +34,17 @@ import {
   View,
   type ScrollViewInstance,
 } from "react-native";
+import { FallbackChip } from "@/components/FallbackChip";
 import { CloseIcon, PauseIcon, PlayIcon, SparkleIcon } from "@/components/Icons";
 import {
   absoluteApiUrl,
   askAkshuQuestion,
   generateChapterAudio,
   isSampleDocument,
+  transcribeDocumentAudio,
 } from "@/lib/api";
 import { useAksharaStore } from "@/lib/store";
+import { useIsOffline } from "@/services/offlineCache";
 
 interface VoiceStageProps {
   documentId: string;
@@ -69,10 +84,12 @@ export function VoiceStage({
 }: VoiceStageProps) {
   const { width } = useWindowDimensions();
   const isWide = width >= 768;
+  const isOffline = useIsOffline();
 
   const activeBlockId = useAksharaStore((s) => s.activeBlockId);
   const setActiveBlockId = useAksharaStore((s) => s.setActiveBlockId);
   const saveToVault = useAksharaStore((s) => s.saveToVault);
+  const recordActivity = useAksharaStore((s) => s.recordActivity);
   const typography = useAksharaStore((s) => s.typography);
   const setMiniPlayer = useAksharaStore((s) => s.setMiniPlayer);
 
@@ -81,15 +98,29 @@ export function VoiceStage({
   const [codeMix, setCodeMix] = useState<boolean>(false);
   const [track, setTrack] = useState<ChapterAudioResponse | null>(null);
   const [loadingTrack, setLoadingTrack] = useState(false);
+  const [jobProgress, setJobProgress] = useState<{ status: AudioJobStatus; progress: number }>({
+    status: "queued",
+    progress: 0,
+  });
 
   // Ask Akshu interactive state
   const [askOpen, setAskOpen] = useState(false);
   const [question, setQuestion] = useState("");
   const [thinking, setThinking] = useState(false);
-  const [listeningMic, setListeningMic] = useState(false);
+  const [recordingMic, setRecordingMic] = useState(false);
+  const [transcribingMic, setTranscribingMic] = useState(false);
+  const [micStatusNote, setMicStatusNote] = useState<string | null>(null);
   const [qaAnswer, setQaAnswer] = useState<AskAkshuResponse | null>(null);
-  const wasPlayingBeforeAsk = useRef(false);
+  const [sttFallbackUsed, setSttFallbackUsed] = useState(false);
+  const [trackError, setTrackError] = useState<string | null>(null);
 
+  const wasPlayingBeforeAsk = useRef(false);
+  const loggedListenRef = useRef<string | null>(null);
+  const webRecorderRef = useRef<MediaRecorder | null>(null);
+  const webChunksRef = useRef<Blob[]>([]);
+  const webStreamRef = useRef<MediaStream | null>(null);
+
+  const nativeRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const audio = useAksharaAudio();
   const scrollRef = useRef<ScrollViewInstance>(null);
   const sentenceOffsets = useRef<Record<number, number>>({});
@@ -106,9 +137,11 @@ export function VoiceStage({
     async (nextMode: AudioMode, nextLang: string, nextMix: boolean) => {
       if (blocks.length === 0) return;
       setLoadingTrack(true);
+      setTrackError(null);
+      setJobProgress({ status: "queued", progress: 8 });
       try {
         let result: ChapterAudioResponse;
-        if (isSampleDocument(documentId)) {
+        if (isSampleDocument(documentId) || isOffline) {
           result = buildSampleChapterAudio({
             documentId,
             documentTitle,
@@ -118,6 +151,10 @@ export function VoiceStage({
             language: nextLang,
             codeMix: nextMix,
           });
+          if (!isSampleDocument(documentId) && isOffline) {
+            result = { ...result, fallback_used: true };
+          }
+          setJobProgress({ status: "ready", progress: 100 });
         } else {
           try {
             result = await generateChapterAudio({
@@ -126,17 +163,25 @@ export function VoiceStage({
               mode: nextMode,
               language: nextLang,
               codeMix: nextMix,
+              onProgress: (job) => {
+                setJobProgress({ status: job.status, progress: job.progress });
+              },
             });
-          } catch {
-            result = buildSampleChapterAudio({
-              documentId,
-              documentTitle,
-              chapterIndex,
-              blocks,
-              mode: nextMode,
-              language: nextLang,
-              codeMix: nextMix,
-            });
+          } catch (err) {
+            setTrackError(err instanceof Error ? err.message : "Audio backend unavailable.");
+            result = {
+              ...buildSampleChapterAudio({
+                documentId,
+                documentTitle,
+                chapterIndex,
+                blocks,
+                mode: nextMode,
+                language: nextLang,
+                codeMix: nextMix,
+              }),
+              fallback_used: true,
+            };
+            setJobProgress({ status: "ready", progress: 100 });
           }
         }
         setTrack(result);
@@ -157,19 +202,39 @@ export function VoiceStage({
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [blocks, chapterIndex, documentId, documentTitle],
+    [blocks, chapterIndex, documentId, documentTitle, isOffline],
   );
 
   useEffect(() => {
     void loadChapterTrack(mode, language, codeMix);
   }, [codeMix, language, loadChapterTrack, mode]);
 
+  // Cleanup any open Web microphone stream on unmount
+  useEffect(() => {
+    return () => {
+      try {
+        if (webRecorderRef.current && webRecorderRef.current.state !== "inactive") {
+          webRecorderRef.current.stop();
+        }
+        webStreamRef.current?.getTracks().forEach((t) => t.stop());
+      } catch {
+        // ignore cleanup errors
+      }
+    };
+  }, []);
+
+  // Auto-record listen activity once per document per mount when playback runs
+  useEffect(() => {
+    if (!audio.isPlaying || loggedListenRef.current === documentId) return;
+    loggedListenRef.current = documentId;
+    recordActivity("listen", { docTitle: documentTitle });
+  }, [audio.isPlaying, documentId, documentTitle, recordActivity]);
+
   const activeSentenceIdx = track
     ? findActiveSentenceIndex(track.alignment, audio.positionMs)
     : -1;
   const activeEntry = track && activeSentenceIdx >= 0 ? track.alignment[activeSentenceIdx] : null;
 
-  // Sync shared activeBlockId + scroll transcript when sentence changes
   useEffect(() => {
     if (!activeEntry) return;
     if (audio.isPlaying && activeEntry.block_id !== activeBlockId) {
@@ -181,7 +246,6 @@ export function VoiceStage({
     }
   }, [activeBlockId, activeEntry, activeSentenceIdx, audio.isPlaying, setActiveBlockId]);
 
-  // Publish live state to persistent Mini-Player
   useEffect(() => {
     if (!track) return;
     setMiniPlayer({
@@ -222,69 +286,231 @@ export function VoiceStage({
     track,
   ]);
 
-  const startAskAkshu = () => {
+  const submitAskAkshu = useCallback(
+    async (explicitQuestion?: string) => {
+      const trimmed = (explicitQuestion ?? question).trim();
+      if (!trimmed) return;
+      setQuestion(trimmed);
+      setThinking(true);
+      setQaAnswer(null);
+      setMicStatusNote(null);
+      try {
+        const res = await askAkshuQuestion({
+          documentId,
+          question: trimmed,
+          activeBlockId: activeEntry?.block_id ?? activeBlockId,
+          blocks,
+          documentTitle,
+          language,
+          codeMix,
+        });
+        setQaAnswer(res);
+        setThinking(false);
+        const replyUrl = res.audio_url.startsWith("sample://")
+          ? res.audio_url
+          : absoluteApiUrl(res.audio_url);
+        audio.playOverlayClip(replyUrl, res.duration_ms, () => {
+          if (wasPlayingBeforeAsk.current) {
+            audio.play();
+          }
+        });
+      } catch {
+        setThinking(false);
+      }
+    },
+    [activeBlockId, activeEntry?.block_id, audio, blocks, codeMix, documentId, documentTitle, language, question],
+  );
+
+  const startWebSpeechFallback = useCallback(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return false;
+    const Rec =
+      (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike }).SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
+    if (!Rec) return false;
+    try {
+      const rec = new Rec();
+      rec.lang = language === "hi" ? "hi-IN" : "en-IN";
+      rec.interimResults = false;
+      setRecordingMic(true);
+      setMicStatusNote("Offline browser dictation fallback");
+      rec.onresult = (ev) => {
+        const transcript = ev.results?.[0]?.[0]?.transcript;
+        if (transcript) {
+          setQuestion(transcript);
+          void submitAskAkshu(transcript);
+        }
+      };
+      rec.onerror = () => setRecordingMic(false);
+      rec.onend = () => setRecordingMic(false);
+      rec.start();
+      return true;
+    } catch {
+      setRecordingMic(false);
+      return false;
+    }
+  }, [language, submitAskAkshu]);
+
+  const stopMicAndTranscribe = useCallback(async () => {
+    const langHint = codeMix && (language === "hi" || language === "en") ? "hi-en" : language;
+
+    if (Platform.OS === "web") {
+      const recorder = webRecorderRef.current;
+      if (!recorder || recorder.state === "inactive") {
+        setRecordingMic(false);
+        return;
+      }
+      setRecordingMic(false);
+      setTranscribingMic(true);
+      setThinking(true);
+      setMicStatusNote("Transcribing via Saaras v4…");
+
+      await new Promise<void>((resolve) => {
+        recorder.onstop = () => resolve();
+        recorder.stop();
+      });
+      webStreamRef.current?.getTracks().forEach((t) => t.stop());
+      webStreamRef.current = null;
+      webRecorderRef.current = null;
+
+      const mimeType = recorder.mimeType || "audio/webm";
+      const blob = new Blob(webChunksRef.current, { type: mimeType });
+      webChunksRef.current = [];
+
+      if (blob.size === 0) {
+        setTranscribingMic(false);
+        setThinking(false);
+        setMicStatusNote("No audio captured — type or try again.");
+        return;
+      }
+
+      try {
+        const res = await transcribeDocumentAudio(documentId, blob, langHint);
+        setSttFallbackUsed(Boolean(res.fallback_used));
+        setTranscribingMic(false);
+        if (res.transcript.trim()) {
+          await submitAskAkshu(res.transcript.trim());
+        } else {
+          setThinking(false);
+          setMicStatusNote("Could not hear a question clearly — type below or retry.");
+        }
+      } catch {
+        setTranscribingMic(false);
+        setThinking(false);
+        setSttFallbackUsed(true);
+        setMicStatusNote("Transcription unavailable — type your question below.");
+      }
+      return;
+    }
+
+    // Native iOS / Android via expo-audio recorder
+    setRecordingMic(false);
+    setTranscribingMic(true);
+    setThinking(true);
+    setMicStatusNote("Transcribing via Saaras v4…");
+    try {
+      await nativeRecorder.stop();
+      const uri = nativeRecorder.uri;
+      if (!uri) {
+        setTranscribingMic(false);
+        setThinking(false);
+        setMicStatusNote("No audio captured — type your question below.");
+        return;
+      }
+      const res = await transcribeDocumentAudio(
+        documentId,
+        { uri, name: "ask.m4a", type: "audio/m4a" },
+        langHint,
+      );
+      setSttFallbackUsed(Boolean(res.fallback_used));
+      setTranscribingMic(false);
+      if (res.transcript.trim()) {
+        await submitAskAkshu(res.transcript.trim());
+      } else {
+        setThinking(false);
+        setMicStatusNote("No speech detected — type below or try again.");
+      }
+    } catch {
+      setTranscribingMic(false);
+      setThinking(false);
+      setSttFallbackUsed(true);
+      setMicStatusNote("Transcription unavailable — type your question below.");
+    }
+  }, [codeMix, documentId, language, nativeRecorder, submitAskAkshu]);
+
+  const handleAskAkshuPress = useCallback(async () => {
+    if (recordingMic) {
+      await stopMicAndTranscribe();
+      return;
+    }
+
     wasPlayingBeforeAsk.current = audio.isPlaying;
     audio.pause();
     setAskOpen(true);
     setQaAnswer(null);
+    setMicStatusNote(null);
 
-    // Optional Web Speech API microphone capture when supported
-    if (Platform.OS === "web" && typeof window !== "undefined") {
-      const Rec =
-        (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike }).SpeechRecognition ||
-        (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
-      if (Rec) {
+    // Offline or sample showcase docs fall back strictly to Web SpeechRecognition / typing.
+    if (isSampleDocument(documentId) || isOffline) {
+      startWebSpeechFallback();
+      return;
+    }
+
+    if (Platform.OS === "web") {
+      if (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined") {
         try {
-          const rec = new Rec();
-          rec.lang = language === "hi" ? "hi-IN" : "en-IN";
-          rec.interimResults = false;
-          setListeningMic(true);
-          rec.onresult = (ev) => {
-            const transcript = ev.results?.[0]?.[0]?.transcript;
-            if (transcript) setQuestion(transcript);
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          webStreamRef.current = stream;
+          webChunksRef.current = [];
+          const preferredMime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+            ? "audio/webm;codecs=opus"
+            : MediaRecorder.isTypeSupported("audio/webm")
+              ? "audio/webm"
+              : "";
+          const recorder = preferredMime
+            ? new MediaRecorder(stream, { mimeType: preferredMime })
+            : new MediaRecorder(stream);
+          recorder.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) {
+              webChunksRef.current.push(ev.data);
+            }
           };
-          rec.onerror = () => setListeningMic(false);
-          rec.onend = () => setListeningMic(false);
-          rec.start();
+          webRecorderRef.current = recorder;
+          recorder.start();
+          setRecordingMic(true);
+          setMicStatusNote("Recording · tap Stop & Send when done");
+          return;
         } catch {
-          setListeningMic(false);
+          // Permission denied or unsupported codec -> try SpeechRecognition fallback
+          startWebSpeechFallback();
+          return;
         }
       }
+      startWebSpeechFallback();
+      return;
     }
-  };
 
-  const submitAskAkshu = async () => {
-    const trimmed = question.trim();
-    if (!trimmed) return;
-    setThinking(true);
-    setQaAnswer(null);
+    // Native iOS / Android microphone recording via expo-audio
     try {
-      const res = await askAkshuQuestion({
-        documentId,
-        question: trimmed,
-        activeBlockId: activeEntry?.block_id ?? activeBlockId,
-        blocks,
-        documentTitle,
-        language,
-        codeMix,
-      });
-      setQaAnswer(res);
-      setThinking(false);
-      const replyUrl = res.audio_url.startsWith("sample://")
-        ? res.audio_url
-        : absoluteApiUrl(res.audio_url);
-      // Play grounded voice reply in speaking state, then smoothly resume chapter playback!
-      audio.playOverlayClip(replyUrl, res.duration_ms, () => {
-        if (wasPlayingBeforeAsk.current) {
-          audio.play();
-        }
-      });
+      const perm = await requestRecordingPermissionsAsync();
+      if (!perm.granted) {
+        setMicStatusNote("Microphone permission denied — type your question below.");
+        return;
+      }
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await nativeRecorder.prepareToRecordAsync();
+      nativeRecorder.record();
+      setRecordingMic(true);
+      setMicStatusNote("Recording · tap Stop & Send when done");
     } catch {
-      setThinking(false);
+      setMicStatusNote("Could not start mic — type your question below.");
     }
-  };
+  }, [audio, documentId, isOffline, nativeRecorder, recordingMic, startWebSpeechFallback, stopMicAndTranscribe]);
 
-  const mascotState = thinking
+  const anyFallbackUsed = Boolean(
+    track?.fallback_used || qaAnswer?.fallback_used || sttFallbackUsed,
+  );
+
+  const mascotState = loadingTrack || thinking || transcribingMic
     ? "thinking"
     : audio.isPlaying || audio.isOverlayActive
       ? "speaking"
@@ -359,6 +585,7 @@ export function VoiceStage({
             </View>
 
             <View className="flex-row items-center gap-2">
+              {anyFallbackUsed && <FallbackChip isNight={isNight} />}
               <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: muted }}>
                 Code-Mix
               </Text>
@@ -404,10 +631,10 @@ export function VoiceStage({
         {/* Centerpiece: 180px Akshu Voice Stage */}
         <View
           style={{
-            backgroundColor: cardBg,
-            borderRadius: 24,
-            borderWidth: 1.5,
-            borderColor: isNight ? "#3A3832" : colors.ink,
+            backgroundColor: isNight ? colors.nightSurface : "#F3EFE6",
+            borderRadius: 28,
+            borderWidth: 1,
+            borderColor: isNight ? "#33312C" : "#EAE3D5",
             paddingVertical: 26,
             paddingHorizontal: 20,
             alignItems: "center",
@@ -423,15 +650,19 @@ export function VoiceStage({
             />
           </View>
 
-          <View style={{ alignItems: "center", gap: 4 }}>
+          <View style={{ alignItems: "center", gap: 4, width: "100%" }}>
             <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "800", letterSpacing: 1.1, color: colors.terracotta }}>
-              {thinking
-                ? "THINKING IN DOCUMENT…"
-                : audio.isOverlayActive
-                  ? "AKSHU · GROUNDED ANSWER"
-                  : mode === "podcast"
-                    ? `${activeEntry?.speaker?.toUpperCase() ?? "HOST"} · PAPER PODCAST`
-                    : "VERBATIM NARRATION"}
+              {loadingTrack
+                ? `${jobProgress.status.toUpperCase()} · ${jobProgress.progress}%`
+                : transcribingMic
+                  ? "TRANSCRIBING WITH SAARAS V4…"
+                  : thinking
+                    ? "THINKING IN DOCUMENT…"
+                    : audio.isOverlayActive
+                      ? "AKSHU · GROUNDED ANSWER"
+                      : mode === "podcast"
+                        ? `${activeEntry?.speaker?.toUpperCase() ?? "HOST"} · PAPER PODCAST`
+                        : "VERBATIM NARRATION"}
             </Text>
             <Text
               numberOfLines={1}
@@ -439,6 +670,27 @@ export function VoiceStage({
             >
               {documentTitle}
             </Text>
+
+            {loadingTrack && (
+              <View style={{ width: "80%", maxWidth: 320, gap: 4, marginTop: 6 }}>
+                <View style={{ height: 6, borderRadius: 999, backgroundColor: isNight ? "#3B3831" : "#E1D9C8", overflow: "hidden" }}>
+                  <View
+                    style={{
+                      width: `${Math.max(8, jobProgress.progress)}%`,
+                      height: "100%",
+                      backgroundColor: colors.teal,
+                      borderRadius: 999,
+                    }}
+                  />
+                </View>
+              </View>
+            )}
+
+            {trackError && (
+              <Text style={{ fontFamily: sansFont, fontSize: 11, color: colors.terracotta, textAlign: "center" }}>
+                {trackError} (playing offline sample preview)
+              </Text>
+            )}
           </View>
 
           {/* Scrubber */}
@@ -529,24 +781,26 @@ export function VoiceStage({
             </Pressable>
           </View>
 
-          {/* Hold/Tap "Ask Akshu" Pill */}
+          {/* Tap "Ask Akshu" Mic Pill (records real audio -> /transcribe -> /ask) */}
           <Pressable
-            onPress={startAskAkshu}
-            onLongPress={startAskAkshu}
+            onPress={() => void handleAskAkshuPress()}
+            disabled={transcribingMic}
             className="flex-row items-center gap-2"
             style={{
               marginTop: 4,
-              paddingHorizontal: 22,
-              paddingVertical: 11,
+              paddingHorizontal: 24,
+              paddingVertical: 12,
               borderRadius: 999,
-              backgroundColor: colors.gold,
-              borderWidth: 1.5,
-              borderColor: colors.ink,
+              backgroundColor: recordingMic ? colors.terracotta : colors.ink,
             }}
           >
-            <SparkleIcon size={15} color={colors.ink} />
-            <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "800", color: colors.ink }}>
-              {listeningMic ? "Listening…" : "Ask Akshu"}
+            <SparkleIcon size={15} color={colors.gold} />
+            <Text style={{ fontFamily: sansFont, fontSize: 13.5, fontWeight: "700", color: colors.surface }}>
+              {recordingMic
+                ? "Stop & Send"
+                : transcribingMic
+                  ? "Transcribing…"
+                  : "Ask Akshu"}
             </Text>
           </Pressable>
         </View>
@@ -563,21 +817,30 @@ export function VoiceStage({
               gap: 12,
             }}
           >
-            <View className="flex-row items-center justify-between">
-              <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "800", color: colors.terracotta, letterSpacing: 0.9 }}>
-                ASK AKSHU · DOCUMENT-GROUNDED Q&A
-              </Text>
+            <View className="flex-row items-center justify-between gap-2">
+              <View className="flex-row items-center gap-2">
+                <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "800", color: colors.terracotta, letterSpacing: 0.9 }}>
+                  ASK AKSHU · DOCUMENT-GROUNDED Q&A
+                </Text>
+                {(qaAnswer?.fallback_used || sttFallbackUsed) && <FallbackChip isNight={isNight} />}
+              </View>
               <Pressable onPress={() => setAskOpen(false)}>
                 <CloseIcon size={15} color={muted} />
               </Pressable>
             </View>
+
+            {micStatusNote && (
+              <Text style={{ fontFamily: sansFont, fontSize: 11.5, color: recordingMic ? colors.terracotta : muted }}>
+                {micStatusNote}
+              </Text>
+            )}
 
             <View className="flex-row items-center gap-2">
               <TextInput
                 value={question}
                 onChangeText={setQuestion}
                 placeholder={
-                  listeningMic
+                  recordingMic
                     ? "Listening to your voice…"
                     : "Ask anything about this book or paper…"
                 }

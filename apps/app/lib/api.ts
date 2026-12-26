@@ -1,15 +1,20 @@
 import {
   AskAkshuResponseSchema,
+  BlockDecodeResponseSchema,
   BlocksPageResponseSchema,
-  ChapterAudioResponseSchema,
+  ChapterAudioJobResponseSchema,
   ComicJobResponseSchema,
   DocumentListResponseSchema,
   DocumentStatusResponseSchema,
   PagePreviewResponseSchema,
+  ProviderHealthResponseSchema,
+  TranscribeResponseSchema,
   TranslateBlockResponseSchema,
   UploadDocumentResponseSchema,
   type AskAkshuResponse,
   type AudioMode,
+  type BlockDecodeResponse,
+  type ChapterAudioJobResponse,
   type ChapterAudioResponse,
   type ComicChapter,
   type ComicJobResponse,
@@ -18,6 +23,8 @@ import {
   type DocumentStatusResponse,
   type DocumentSummary,
   type PagePreviewResponse,
+  type ProviderHealthResponse,
+  type TranscribeResponse,
   type TranslateBlockResponse,
   type UploadDocumentResponse,
 } from "@akshara/schema";
@@ -524,14 +531,70 @@ export async function fetchComicJob(
   return ComicJobResponseSchema.parse(await resp.json());
 }
 
+export async function fetchProviderHealth(): Promise<ProviderHealthResponse> {
+  const resp = await fetch(`${API_BASE_URL}/v1/health/providers`);
+  if (!resp.ok) throw new Error(`Provider health check failed (HTTP ${resp.status})`);
+  return ProviderHealthResponseSchema.parse(await resp.json());
+}
+
+export async function decodeFormulaBlock(
+  documentId: string,
+  blockId: string,
+): Promise<BlockDecodeResponse> {
+  const resp = await fetch(
+    `${API_BASE_URL}/v1/documents/${documentId}/blocks/${blockId}/decode`,
+    { method: "POST" },
+  );
+  if (!resp.ok) throw new Error(`Formula decode failed (HTTP ${resp.status})`);
+  return BlockDecodeResponseSchema.parse(await resp.json());
+}
+
+export async function transcribeDocumentAudio(
+  documentId: string,
+  fileOrBlob: Blob | File | { uri: string; name: string; type: string },
+  languageHint?: string,
+): Promise<TranscribeResponse> {
+  const form = new FormData();
+  if (typeof Blob !== "undefined" && fileOrBlob instanceof Blob) {
+    const ext = fileOrBlob.type.includes("wav")
+      ? "wav"
+      : fileOrBlob.type.includes("mp4") || fileOrBlob.type.includes("m4a")
+        ? "m4a"
+        : fileOrBlob.type.includes("mpeg") || fileOrBlob.type.includes("mp3")
+          ? "mp3"
+          : "webm";
+    const filename =
+      typeof File !== "undefined" && fileOrBlob instanceof File
+        ? fileOrBlob.name
+        : `ask.${ext}`;
+    form.append("file", fileOrBlob, filename);
+  } else {
+    form.append("file", fileOrBlob as unknown as Blob);
+  }
+  if (languageHint) {
+    form.append("language_hint", languageHint);
+  }
+
+  const resp = await fetch(`${API_BASE_URL}/v1/documents/${documentId}/transcribe`, {
+    method: "POST",
+    body: form,
+  });
+  if (!resp.ok) {
+    const detail = await resp.text().catch(() => "Transcription failed");
+    throw new Error(detail || `Transcription failed (HTTP ${resp.status})`);
+  }
+  return TranscribeResponseSchema.parse(await resp.json());
+}
+
 export async function generateChapterAudio(params: {
   documentId: string;
   chapterIndex: number;
   mode: AudioMode;
   language: string;
   codeMix: boolean;
+  onProgress?: (job: ChapterAudioJobResponse) => void;
 }): Promise<ChapterAudioResponse> {
-  const resp = await fetch(
+  const postResp = await fetch(
     `${API_BASE_URL}/v1/documents/${params.documentId}/chapters/${params.chapterIndex}/audio`,
     {
       method: "POST",
@@ -543,8 +606,50 @@ export async function generateChapterAudio(params: {
       }),
     },
   );
-  if (!resp.ok) throw new Error(`Audio synthesis failed (HTTP ${resp.status})`);
-  return ChapterAudioResponseSchema.parse(await resp.json());
+  if (!postResp.ok) throw new Error(`Audio synthesis failed (HTTP ${postResp.status})`);
+
+  const initial = ChapterAudioJobResponseSchema.parse(await postResp.json());
+  params.onProgress?.(initial);
+
+  if (initial.status === "ready" && initial.track) {
+    return {
+      ...initial.track,
+      fallback_used: initial.track.fallback_used ?? initial.fallback_used ?? false,
+    };
+  }
+  if (initial.status === "failed") {
+    throw new Error(initial.error || "Audio synthesis failed.");
+  }
+
+  const query = `mode=${encodeURIComponent(params.mode)}&language=${encodeURIComponent(params.language)}&code_mix=${params.codeMix ? "true" : "false"}`;
+  let delayMs = 350;
+
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    delayMs = Math.min(1800, Math.round(delayMs * 1.35));
+
+    const pollResp = await fetch(
+      `${API_BASE_URL}/v1/documents/${params.documentId}/chapters/${params.chapterIndex}/audio?${query}`,
+    );
+    if (!pollResp.ok) {
+      if (pollResp.status === 404) continue;
+      throw new Error(`Audio status check failed (HTTP ${pollResp.status})`);
+    }
+    const job = ChapterAudioJobResponseSchema.parse(await pollResp.json());
+    params.onProgress?.(job);
+
+    if (job.status === "ready" && job.track) {
+      return {
+        ...job.track,
+        fallback_used: job.track.fallback_used ?? job.fallback_used ?? false,
+      };
+    }
+    if (job.status === "failed") {
+      throw new Error(job.error || "Audio synthesis failed.");
+    }
+  }
+
+  throw new Error("Audio synthesis timed out.");
 }
 
 export async function askAkshuQuestion(params: {
