@@ -88,7 +88,7 @@ def test_sarvam_svg_renderer_uses_token_factory_and_falls_back_to_sarvam_105b() 
     assert calls[0]["path"] == "/v2/chat/completions"
     assert calls[0]["body"]["model"] == DEFAULT_COMIC_SVG_MODEL
     assert calls[0]["body"]["reasoning_effort"] is None
-    assert calls[0]["body"]["max_tokens"] == 4096
+    assert calls[0]["body"]["max_tokens"] == 8192
 
     # Fallback to sarvam-105b when primary Token Factory model returns 404
     fb_models: list[str] = []

@@ -167,8 +167,9 @@ class SarvamSVGComicRenderer:
             f"STRICT RULES:\n"
             f"- Output ONLY raw <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 800 500\">...</svg>.\n"
             f"- Use ONLY this warm editorial palette: {palette}.\n"
-            f"- Compose rich multi-layered background, midground, and foreground geometry "
-            f"(architectural horizons, character silhouettes matching the scene, or clean technical diagrams).\n"
+            f"- Keep it bold, iconic, and compact: 10 to 20 clean geometric shapes "
+            f"(<rect>, <circle>, <ellipse>, <polygon>, <path>, <line>), under 80 lines total, "
+            f"with clear background, midground, and foreground layers matching the scene.\n"
             f"- Use crisp thick #1A1916 ink strokes (stroke-width 2.5 to 5) and flat fills.\n"
             f"- STRICTLY ZERO <text>, <tspan>, letters, numbers, labels, speech bubbles, scripts, or external URLs."
         )
@@ -184,14 +185,15 @@ class SarvamSVGComicRenderer:
     ) -> str:
         payload: dict[str, object] = {
             "model": model,
-            "max_tokens": 4096,
+            "max_tokens": 8192,
             "reasoning_effort": reasoning_effort,
             "messages": [
                 {
                     "role": "system",
                     "content": (
                         "You are an expert New Yorker flat-ink vector illustrator. "
-                        "Output valid standalone SVG markup only — never include <text>, <script>, or markdown prose."
+                        "Output a single compact, complete <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 800 500\">...</svg> "
+                        "(10-20 shapes, under 80 lines). Never include <text>, <script>, prose, or truncated markup."
                     ),
                 },
                 {"role": "user", "content": prompt},
@@ -204,11 +206,23 @@ class SarvamSVGComicRenderer:
         )
         if not resp.is_success:
             raise RuntimeError(f"HTTP {resp.status_code} from {endpoint} ({model}): {resp.text[:300]}")
-        message = resp.json()["choices"][0]["message"]
-        raw = message.get("content") or ""
-        if not raw and isinstance(message.get("reasoning_content"), str) and "<svg" in message["reasoning_content"].lower():
-            raw = message["reasoning_content"]
-        return sanitize_and_validate_svg(raw)
+        choice = resp.json()["choices"][0]
+        finish_reason = choice.get("finish_reason")
+        message = choice["message"]
+        content = message.get("content") or ""
+        reasoning = message.get("reasoning_content") or ""
+        raw = content
+        if not raw and isinstance(reasoning, str) and "<svg" in reasoning.lower():
+            raw = reasoning
+        try:
+            return sanitize_and_validate_svg(raw)
+        except ValueError as exc:
+            snippet = " ".join(raw.split())[:180]
+            tail = " ".join(raw.split())[-80:] if len(raw) > 180 else ""
+            raise ValueError(
+                f"{exc} [finish_reason={finish_reason}, content_len={len(content)}, "
+                f"reasoning_len={len(reasoning)}, head={snippet!r}, tail={tail!r}]"
+            ) from exc
 
     async def generate_panel(
         self,
