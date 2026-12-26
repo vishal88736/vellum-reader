@@ -5,6 +5,7 @@ const apiUrl = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000";
 const config: ExpoConfig = {
   name: "Akshara",
   slug: "akshara",
+  owner: "vishal24102s-team",
   version: "0.1.0",
   orientation: "portrait",
   scheme: "akshara",
@@ -31,6 +32,9 @@ const config: ExpoConfig = {
   },
   extra: {
     apiUrl,
+    eas: {
+      projectId: "a6c0c448-709a-46af-892d-b3aeff59b9d6",
+    },
   },
 };
 
