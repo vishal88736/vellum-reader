@@ -14,8 +14,9 @@ IndicTTSProviderName = Literal["sarvam", "mock"]
 GlobalTTSProviderName = Literal["cartesia", "elevenlabs", "bulbul", "mock"]
 STTProviderName = Literal["sarvam", "groq", "mock"]
 
-_API_DIR = Path(__file__).resolve().parents[1]
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+_CONFIG_PARENTS = Path(__file__).resolve().parents
+_API_DIR = _CONFIG_PARENTS[1] if len(_CONFIG_PARENTS) > 1 else Path.cwd()
+_REPO_ROOT = _CONFIG_PARENTS[3] if len(_CONFIG_PARENTS) > 3 else _API_DIR
 
 DEFAULT_DEV_ORIGINS: list[str] = [
     "http://localhost:8081",
