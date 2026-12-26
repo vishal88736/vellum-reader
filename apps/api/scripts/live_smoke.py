@@ -133,15 +133,18 @@ def run_smoke(base_url: str, *, strict_live: bool, timeout: float) -> list[StepR
             warnings = data.get("warnings") or []
             sarvam_ok = bool(data.get("sarvam_configured"))
             mode = str(data.get("provider_mode"))
+            img_provider = str(data.get("image_provider"))
             if strict_live and (mode != "live" or not sarvam_ok or warnings):
-                raise AssertionError(f"mode={mode} sarvam_configured={sarvam_ok} warnings={warnings}")
+                raise AssertionError(
+                    f"mode={mode} sarvam_configured={sarvam_ok} image_provider={img_provider} warnings={warnings}"
+                )
             results.append(
                 StepResult(
                     "1. health/providers",
                     True,
                     int((time.monotonic() - t0) * 1000),
                     None,
-                    f"mode={mode} sarvam={sarvam_ok} warnings={len(warnings)}",
+                    f"mode={mode} sarvam={sarvam_ok} img={img_provider} warnings={len(warnings)}",
                 )
             )
         except Exception as exc:
@@ -298,11 +301,11 @@ def run_smoke(base_url: str, *, strict_live: bool, timeout: float) -> list[StepR
                 raise AssertionError("Comic returned fallback_used=True")
             results.append(
                 StepResult(
-                    "5. comic+provenance",
+                    "5. comic+prism+svg",
                     True,
                     int((time.monotonic() - t0) * 1000),
                     fb,
-                    f"{len(comic['panels'])} WebP panels",
+                    f"{len(comic['panels'])} WebP panels (prism+svg)",
                 )
             )
         except Exception as exc:
@@ -408,7 +411,7 @@ def run_smoke(base_url: str, *, strict_live: bool, timeout: float) -> list[StepR
                 raise AssertionError(f"Ask provider={ask_data.get('provider')} fallback_used=True")
             results.append(
                 StepResult(
-                    "8. ask akshu (RAG)",
+                    "8. ask akshu (conv)",
                     True,
                     int((time.monotonic() - t0) * 1000),
                     fb,

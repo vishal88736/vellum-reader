@@ -910,13 +910,23 @@ class VoicePipelineService:
                 f"QUESTION: {question}\nEXCERPTS:\n{ctx}"
             )
             try:
-                payload = _run_async(
-                    self._llm.generate_json(
-                        prompt,
-                        _GroundedAnswerPayload,
-                        system_prompt="You are Akshu, a strictly document-grounded reading companion. Reply with JSON only.",
+                gen_conv = getattr(self._llm, "generate_conversation_json", None)
+                if callable(gen_conv):
+                    payload = _run_async(
+                        gen_conv(
+                            prompt,
+                            _GroundedAnswerPayload,
+                            system_prompt="You are Akshu, a strictly document-grounded reading companion. Reply with JSON only.",
+                        )
                     )
-                )
+                else:
+                    payload = _run_async(
+                        self._llm.generate_json(
+                            prompt,
+                            _GroundedAnswerPayload,
+                            system_prompt="You are Akshu, a strictly document-grounded reading companion. Reply with JSON only.",
+                        )
+                    )
                 cited = [str(c) for c in payload.cited_block_ids if str(c) in valid_ids]
                 if payload.answer_text.strip() and cited:
                     return (payload.answer_text.strip(), cited, False)

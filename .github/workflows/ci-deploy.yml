@@ -126,8 +126,6 @@ jobs:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}
           SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
-          FAL_KEY: ${{ secrets.FAL_KEY }}
-          BFL_API_KEY: ${{ secrets.BFL_API_KEY }}
           AKSHARA_PROVIDER_MODE: ${{ vars.AKSHARA_PROVIDER_MODE }}
         run: |
           if [ -n "$LIGHTSAIL_SERVICE_NAME" ]; then
@@ -138,10 +136,12 @@ jobs:
           cur_env = dict((svc.get("currentDeployment") or {}).get("containers", {}).get("api", {}).get("environment") or {})
           cur_env.setdefault("PORT", "8000")
           cur_env.setdefault("AKSHARA_STORAGE_DIR", "/app/data")
-          cur_env.setdefault("LLM_PROVIDER", "sarvam")
-          cur_env.setdefault("TTS_INDIC_PROVIDER", "sarvam")
-          cur_env.setdefault("TTS_GLOBAL_PROVIDER", "bulbul")
-          cur_env.setdefault("STT_PROVIDER", "sarvam")
+          # 100% Sarvam AI stack defaults (single SARVAM_API_KEY powers every capability).
+          cur_env["LLM_PROVIDER"] = "sarvam"
+          cur_env["IMAGE_PROVIDER"] = "sarvam-svg"
+          cur_env["TTS_INDIC_PROVIDER"] = "sarvam"
+          cur_env["TTS_GLOBAL_PROVIDER"] = "bulbul"
+          cur_env["STT_PROVIDER"] = "sarvam"
 
           # Always guarantee local dev + Expo Hosting origins stay allowed.
           existing_origins = [o.strip() for o in cur_env.get("CORS_ORIGINS", "").split(",") if o.strip()]
@@ -150,24 +150,16 @@ jobs:
                   existing_origins.append(required)
           cur_env["CORS_ORIGINS"] = ",".join(existing_origins)
 
-          # Explicitly merge/override provider mode and API keys from GitHub Actions.
+          # Explicitly merge/override provider mode and SARVAM_API_KEY from GitHub Actions.
           mode = os.environ.get("AKSHARA_PROVIDER_MODE", "").strip()
           if mode:
               cur_env["AKSHARA_PROVIDER_MODE"] = mode
           else:
               cur_env.setdefault("AKSHARA_PROVIDER_MODE", "mock")
 
-          for key in ("SARVAM_API_KEY", "FAL_KEY", "BFL_API_KEY"):
-              val = os.environ.get(key, "").strip()
-              if val:
-                  cur_env[key] = val
-
-          if cur_env.get("FAL_KEY") and not cur_env.get("BFL_API_KEY"):
-              cur_env["IMAGE_PROVIDER"] = "fal"
-          elif cur_env.get("BFL_API_KEY"):
-              cur_env["IMAGE_PROVIDER"] = "flux"
-          else:
-              cur_env.setdefault("IMAGE_PROVIDER", "flux")
+          sarvam_key = os.environ.get("SARVAM_API_KEY", "").strip()
+          if sarvam_key:
+              cur_env["SARVAM_API_KEY"] = sarvam_key
 
           image = f"{os.environ['REGISTRY']}/{os.environ['ECR_REPOSITORY']}:{os.environ['IMAGE_TAG']}"
           containers = {"api": {"image": image, "ports": {"8000": "HTTP"}, "environment": cur_env}}

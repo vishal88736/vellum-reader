@@ -643,12 +643,14 @@ class ComicGenerationPipeline:
         *,
         script_planner: ComicScriptPlanner | None = None,
         image_generator: ComicImageGenerator | None = None,
+        insight_classifier: object | None = None,
         max_workers: int = 4,
         is_live: bool = False,
     ) -> None:
         self.storage_dir = Path(storage_dir)
         self._planner = script_planner or DeterministicComicScriptPlanner()
         self._renderer = image_generator or ProceduralEditorialImageGenerator()
+        self._insight_classifier = insight_classifier
         self._max_workers = max(1, max_workers)
         self._is_live = is_live
 
@@ -710,6 +712,24 @@ class ComicGenerationPipeline:
         )
         # Re-validate provenance defensively even if a custom planner was injected.
         validate_panel_provenance(script.panels, blocks)
+
+        # Optionally score key insights via Sarvam Prism (`noul` /v2/systemone) in live mode.
+        classifier_fn = getattr(self._insight_classifier, "classify_key_insight", None)
+        if self._is_live and callable(classifier_fn):
+            block_map = {b.block_id: b.text for b in blocks}
+            for panel in script.panels:
+                panel_text = " ".join(block_map.get(bid, "") for bid in panel.source_block_ids).strip()
+                if not panel_text:
+                    continue
+                try:
+                    is_insight, _ = _run_async(classifier_fn(panel_text))
+                    panel.is_twist_or_key_insight = bool(is_insight)
+                except Exception as exc:
+                    logger.warning(
+                        "Sarvam Prism insight scoring failed for %s (%s); keeping planner flag.",
+                        panel.panel_id,
+                        exc,
+                    )
 
         planner_fallback = bool(getattr(self._planner, "last_fallback_used", False))
         if self._is_live and self._planner.provider_name in {"deterministic", "mock-llm"}:

@@ -1,0 +1,250 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+from pydantic import BaseModel
+
+from core.config import Settings
+from providers.router import build_provider_registry
+from providers.sarvam import SarvamProvider
+from providers.sarvam_svg import (
+    DEFAULT_COMIC_SVG_MODEL,
+    SarvamSVGComicRenderer,
+    sanitize_and_validate_svg,
+    svg_to_webp_bytes,
+)
+from schemas.document import ContentBlock
+from services.comic import (
+    ComicGenerationPipeline,
+    DeterministicComicScriptPlanner,
+    ProviderComicImageGenerator,
+)
+from services.voice import FallbackSynthTTSProvider, VoicePipelineService
+
+_RICH_SVG = """```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500">
+  <defs><linearGradient id="bg"><stop offset="0%" stop-color="#FAF6EE"/></linearGradient></defs>
+  <rect x="0" y="0" width="800" height="500" fill="url(#bg)" onclick="alert(1)"/>
+  <circle cx="400" cy="200" r="80" fill="#E8B655" stroke="#1A1916" stroke-width="4"/>
+  <path d="M120 420 Q400 310 680 420 Z" fill="#1D4D4F" stroke="#1A1916" stroke-width="4"/>
+  <script>alert("xss")</script>
+  <text x="100" y="100">NO TEXT ALLOWED</text>
+  <foreignObject x="0" y="0" width="100" height="100"><div/></foreignObject>
+  <image href="https://evil.example/tracker.png" width="10" height="10"/>
+  <a href="https://evil.example"><rect x="10" y="10" width="20" height="20"/></a>
+</svg>
+```"""
+
+
+def test_sanitize_svg_strips_unsafe_and_text_tags_and_rasterizes_webp() -> None:
+    cleaned = sanitize_and_validate_svg(_RICH_SVG)
+    low = cleaned.lower()
+    assert "<script" not in low
+    assert "<text" not in low
+    assert "<foreignobject" not in low
+    assert "<image" not in low
+    assert "onclick" not in low
+    assert "evil.example" not in low
+    assert "url(#bg)" in cleaned  # internal fragment reference preserved
+    assert "#E8B655" in cleaned
+
+    webp = svg_to_webp_bytes(cleaned)
+    assert webp[:4] == b"RIFF" and webp[8:12] == b"WEBP"
+    assert len(webp) > 500
+
+
+@pytest.mark.parametrize(
+    "bad_svg",
+    [
+        "<!DOCTYPE svg [<!ENTITY xxe SYSTEM 'file:///etc/passwd'>]><svg></svg>",
+        "<svg><rect x='0' y='0' width='10' height='10'/></svg>",  # fewer than 2 shapes
+        "no svg markup at all",
+        "<svg><rect x='0' y='0'></svg>",  # malformed XML
+    ],
+)
+def test_sanitize_svg_rejects_malicious_empty_or_malformed_inputs(bad_svg: str) -> None:
+    with pytest.raises(ValueError):
+        sanitize_and_validate_svg(bad_svg)
+
+
+def test_sarvam_svg_renderer_uses_token_factory_and_falls_back_to_sarvam_105b() -> None:
+    calls: list[dict] = []
+
+    def handler_primary_ok(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        calls.append({"path": request.url.path, "body": body})
+        return httpx.Response(200, json={"choices": [{"message": {"content": _RICH_SVG}}]})
+
+    renderer = SarvamSVGComicRenderer(
+        api_key="sk_sarvam",
+        transport=httpx.MockTransport(handler_primary_ok),
+    )
+    out = asyncio.run(renderer.generate_panel("Calm library desk", "editorial_ink", "seed-1"))
+    assert out[:4] == b"RIFF" and out[8:12] == b"WEBP"
+    assert calls[0]["path"] == "/v2/chat/completions"
+    assert calls[0]["body"]["model"] == DEFAULT_COMIC_SVG_MODEL
+    assert calls[0]["body"]["reasoning_effort"] == "none"
+    assert calls[0]["body"]["max_tokens"] == 3000
+
+    # Fallback to sarvam-105b when primary Token Factory model returns 404
+    fb_models: list[str] = []
+
+    def handler_fallback(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        fb_models.append(body["model"])
+        if body["model"] == DEFAULT_COMIC_SVG_MODEL:
+            return httpx.Response(404, json={"error": "model not found"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": _RICH_SVG}}]})
+
+    fb_renderer = SarvamSVGComicRenderer(
+        api_key="sk_sarvam",
+        transport=httpx.MockTransport(handler_fallback),
+    )
+    out_fb = asyncio.run(fb_renderer.generate_panel("Math diagram", "whiteboard", "seed-2"))
+    assert out_fb[:4] == b"RIFF" and out_fb[8:12] == b"WEBP"
+    assert fb_models == [DEFAULT_COMIC_SVG_MODEL, "sarvam-105b"]
+
+
+def test_single_sarvam_key_registry_has_zero_warnings() -> None:
+    cfg = Settings(
+        _env_file=None,
+        AKSHARA_PROVIDER_MODE="live",
+        SARVAM_API_KEY="sk_only_sarvam",
+    )
+    reg = build_provider_registry(cfg)
+    summary = reg.health_summary()
+    assert summary["provider_mode"] == "live"
+    assert summary["sarvam_configured"] is True
+    assert summary["image_provider"] == "sarvam-svg"
+    assert summary["tts_indic"] == "sarvam"
+    assert summary["stt_indic"] == "sarvam"
+    assert summary["ocr_provider"] == "sarvam"
+    assert summary["warnings"] == []
+    assert reg.tts_router.select_provider("en").provider_name == "sarvam"
+    assert reg.tts_router.select_provider("hi-en").provider_name == "sarvam"
+    assert reg.stt_router.select_provider("en").provider_name == "sarvam"
+    assert reg.stt_router.select_provider("hi-en").provider_name == "sarvam"
+
+
+def test_sarvam_conversations_and_prism_endpoints() -> None:
+    seen: list[tuple[str, dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen.append((request.url.path, body))
+        if request.url.path == "/v1/chat/completions":
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": '{"answer": "Hello from conversations"}'}}]},
+            )
+        if request.url.path == "/v2/systemone":
+            prob = 0.91 if "breakthrough" in body["state"] else 0.22
+            return httpx.Response(200, json={"answers": {"is_key_insight": {"type": "noul", "noul": prob}}})
+        return httpx.Response(404)
+
+    class _Reply(BaseModel):
+        answer: str
+
+    provider = SarvamProvider(api_key="sk_sarvam", transport=httpx.MockTransport(handler))
+    parsed = asyncio.run(provider.generate_conversation_json("Hi", _Reply, "sys"))
+    assert parsed.answer == "Hello from conversations"
+    assert seen[0][0] == "/v1/chat/completions"
+    assert seen[0][1]["model"] == "sarvam-105b-conversations"
+    assert seen[0][1]["reasoning_effort"] is None
+
+    flag_hi, prob_hi = asyncio.run(provider.classify_key_insight("A breakthrough equation shifts recall."))
+    flag_lo, prob_lo = asyncio.run(provider.classify_key_insight("Table of contents."))
+    assert flag_hi is True and prob_hi == pytest.approx(0.91)
+    assert flag_lo is False and prob_lo == pytest.approx(0.22)
+    assert seen[1][0] == "/v2/systemone"
+    assert seen[1][1]["model"] == "sarvam-prism"
+    assert seen[1][1]["questions"]["is_key_insight"]["type"] == "noul"
+
+
+def test_comic_pipeline_uses_prism_and_ask_akshu_uses_conversations(tmp_path: Path) -> None:
+    called_conv = False
+    prism_calls: list[str] = []
+
+    class StubSarvamLLM:
+        provider_name = "sarvam"
+
+        async def generate_json(self, prompt: str, schema, system_prompt: str = ""):
+            _ = (prompt, system_prompt)
+            raise AssertionError("ask_akshu should prefer generate_conversation_json")
+
+        async def generate_conversation_json(self, prompt: str, schema, system_prompt: str = ""):
+            nonlocal called_conv
+            _ = (prompt, system_prompt)
+            called_conv = True
+            return schema.model_validate(
+                {"answer_text": "Grounded via conversations model.", "cited_block_ids": ["ch01_p001"]}
+            )
+
+        async def classify_key_insight(self, text: str, *, threshold: float = 0.5) -> tuple[bool, float]:
+            _ = threshold
+            prism_calls.append(text)
+            return (True, 0.88)
+
+        def stream_text(self, prompt: str, context: str = ""):
+            _ = (prompt, context)
+            raise NotImplementedError
+
+    class StubSvgImageProvider:
+        provider_name = "sarvam-svg"
+
+        async def generate_panel(
+            self, scene_prompt: str, style_preset: str, continuity_seed: str, aspect_ratio: str = "4:3"
+        ) -> bytes:
+            _ = (scene_prompt, style_preset, continuity_seed, aspect_ratio)
+            return svg_to_webp_bytes(sanitize_and_validate_svg(_RICH_SVG))
+
+    blocks = [
+        ContentBlock(
+            block_id="ch01_p001",
+            chapter_index=0,
+            page_number=1,
+            type="paragraph",
+            text="Ordinary prose turned pivotal by Prism scoring.",
+        )
+    ]
+
+    comic_pipe = ComicGenerationPipeline(
+        tmp_path / "comic",
+        script_planner=DeterministicComicScriptPlanner(),
+        image_generator=ProviderComicImageGenerator(StubSvgImageProvider(), is_live=True),
+        insight_classifier=StubSarvamLLM(),
+        is_live=True,
+    )
+    chapter = comic_pipe.generate_chapter(
+        document_id="doc_s",
+        document_title="Prism Test",
+        chapter_index=0,
+        blocks=blocks,
+        style="editorial_ink",
+        target_language="en",
+        max_panels=1,
+    )
+    assert prism_calls
+    assert chapter.panels[0].is_twist_or_key_insight is True
+
+    voice_pipe = VoicePipelineService(
+        tmp_path / "voice",
+        tts_provider=FallbackSynthTTSProvider(),
+        llm_provider=StubSarvamLLM(),
+        is_live=True,
+    )
+    ans = voice_pipe.ask_akshu(
+        document_id="doc_s",
+        document_title="Prism Test",
+        question="What does Prism scoring do?",
+        active_block_id="ch01_p001",
+        blocks=blocks,
+        language="en",
+    )
+    assert called_conv is True
+    assert ans.answer_text == "Grounded via conversations model."
+    assert ans.cited_block_ids == ["ch01_p001"]

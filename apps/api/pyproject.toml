@@ -12,6 +12,7 @@ dependencies = [
   "pydantic-settings>=2.7.0",
   "pymupdf>=2.3",
   "python-multipart>=0.0.37",
+  "resvg-py>=0.2.0",
   "uvicorn[standard]>=0.34.0",
 ]
 

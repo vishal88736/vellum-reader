@@ -52,7 +52,8 @@ DEFAULT_BULBUL_V4_SPEAKERS: dict[str, str] = {
 
 class SarvamProvider:
     """Unified Sarvam AI adapter across Bulbul v4 Flash TTS, Saaras v4 STT,
-    Sarvam Vision OCR, Sarvam Translate, Sarvam-105B LLM, and EmbeddingGemma 2.
+    Sarvam Vision OCR, Sarvam Translate, Sarvam-105B / Conversations LLM,
+    Sarvam Prism Decisions API, and EmbeddingGemma 2.
     """
 
     provider_name = "sarvam"
@@ -112,6 +113,64 @@ class SarvamProvider:
         if not match:
             raise ValueError("Sarvam-105B response did not contain JSON.")
         return schema.model_validate_json(match.group(0))
+
+    async def generate_conversation_json(
+        self,
+        prompt: str,
+        schema: type[SchemaT],
+        system_prompt: str = "",
+    ) -> SchemaT:
+        """Low-latency conversational JSON via `sarvam-105b-conversations` (reasoning off)."""
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
+
+        async with httpx.AsyncClient(timeout=30.0, transport=self._transport) as client:
+            resp = await client.post(
+                f"{self._base_url}/v1/chat/completions",
+                headers={**self._headers(), "Content-Type": "application/json"},
+                json={
+                    "model": "sarvam-105b-conversations",
+                    "reasoning_effort": None,
+                    "messages": messages,
+                },
+            )
+            resp.raise_for_status()
+            raw = resp.json()["choices"][0]["message"].get("content") or ""
+        match = re.search(r"\{[\s\S]*\}", raw)
+        if not match:
+            raise ValueError("sarvam-105b-conversations response did not contain JSON.")
+        return schema.model_validate_json(match.group(0))
+
+    async def classify_key_insight(
+        self,
+        text: str,
+        *,
+        threshold: float = 0.5,
+    ) -> tuple[bool, float]:
+        """Score whether a passage is a key insight or twist via `sarvam-prism` (`/v2/systemone`)."""
+        async with httpx.AsyncClient(timeout=15.0, transport=self._transport) as client:
+            resp = await client.post(
+                f"{self._base_url}/v2/systemone",
+                headers={**self._headers(), "Content-Type": "application/json"},
+                json={
+                    "model": "sarvam-prism",
+                    "state": text[:4000],
+                    "questions": {
+                        "is_key_insight": {
+                            "type": "noul",
+                            "instructions": (
+                                "Does this passage contain a surprising twist, breakthrough formula, "
+                                "core thesis, or pivotal takeaway worth highlighting as a key insight?"
+                            ),
+                        }
+                    },
+                },
+            )
+            resp.raise_for_status()
+            prob = float(resp.json()["answers"]["is_key_insight"]["noul"])
+        return (prob >= threshold, prob)
 
     async def stream_text(self, prompt: str, context: str = "") -> AsyncIterator[str]:
         user_msg = f"Context:\n{context}\n\nQuestion:\n{prompt}" if context else prompt

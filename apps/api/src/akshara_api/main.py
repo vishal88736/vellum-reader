@@ -67,6 +67,7 @@ def create_app(
         script_planner=comic_planner or get_script_planner(llm_provider=registry.llm, is_live=is_live),
         image_generator=comic_image_generator
         or get_comic_image_generator(image_provider=registry.image, is_live=is_live),
+        insight_classifier=registry.llm if hasattr(registry.llm, "classify_key_insight") else None,
         is_live=is_live,
     )
     application.state.voice_pipeline = VoicePipelineService(

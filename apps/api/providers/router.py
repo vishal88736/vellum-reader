@@ -24,6 +24,7 @@ from providers.mock import (
     MockVisionOCRProvider,
 )
 from providers.sarvam import SarvamProvider
+from providers.sarvam_svg import SarvamSVGComicRenderer
 from providers.tts_global import CartesiaTTSProvider, ElevenLabsTTSProvider
 
 INDIC_LANGUAGE_CODES: frozenset[str] = frozenset(
@@ -155,12 +156,23 @@ def build_image_provider(settings: ProviderSettings | None = None) -> ImageProvi
     cfg = settings or get_provider_settings()
     if cfg.akshara_provider_mode == "mock" or cfg.image_provider == "mock":
         return MockImageProvider()
+    if cfg.image_provider == "sarvam-svg" and cfg.sarvam_api_key:
+        return SarvamSVGComicRenderer(
+            api_key=cfg.sarvam_api_key,
+            model=cfg.sarvam_comic_svg_model,
+        )
     if cfg.image_provider == "flux" and cfg.bfl_api_key:
         return FluxImageProvider(api_key=cfg.bfl_api_key)
     if cfg.image_provider == "fal" and cfg.fal_key:
         return FalImageProvider(api_key=cfg.fal_key)
     if cfg.image_provider == "gemini" and cfg.gemini_api_key:
         return GeminiProvider(api_key=cfg.gemini_api_key)
+    if cfg.sarvam_api_key:
+        # 100% Sarvam single-key fallback when no external image key is supplied.
+        return SarvamSVGComicRenderer(
+            api_key=cfg.sarvam_api_key,
+            model=cfg.sarvam_comic_svg_model,
+        )
     return MockImageProvider()
 
 
@@ -246,7 +258,7 @@ def build_provider_registry(settings: ProviderSettings | None = None) -> Provide
 
     if cfg.akshara_provider_mode == "live":
         if not cfg.sarvam_api_key:
-            warnings.append("SARVAM_API_KEY is not set; Indic OCR/TTS/STT/translate will fall back.")
+            warnings.append("SARVAM_API_KEY is not set; OCR/TTS/STT/translate/LLM/SVG will fall back.")
         if image.provider_name == "mock-image":
             warnings.append(
                 f"IMAGE_PROVIDER={cfg.image_provider} is missing API key; comic panels will use procedural fallback."
@@ -257,7 +269,7 @@ def build_provider_registry(settings: ProviderSettings | None = None) -> Provide
             )
         if tts_router.global_provider.provider_name.startswith(("mock-", "global-")):
             warnings.append(
-                "No live global TTS key (CARTESIA_API_KEY / ELEVENLABS_API_KEY / SARVAM_API_KEY) configured."
+                "No live TTS key configured (set SARVAM_API_KEY for bulbul:v4-flash across all languages)."
             )
         if cfg.pgvector_dsn:
             try:

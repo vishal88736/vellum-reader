@@ -41,6 +41,11 @@ from providers.router import (
     is_indic_language,
 )
 from providers.sarvam import SarvamProvider
+from providers.sarvam_svg import (
+    SarvamSVGComicRenderer,
+    sanitize_and_validate_svg,
+    svg_to_webp_bytes,
+)
 from providers.tts_global import CartesiaTTSProvider, ElevenLabsTTSProvider
 
 __all__ = [
@@ -69,6 +74,7 @@ __all__ = [
     "ProviderRegistry",
     "STTProvider",
     "SarvamProvider",
+    "SarvamSVGComicRenderer",
     "TTSProvider",
     "VisionOCRProvider",
     "build_embedding_provider",
@@ -81,4 +87,6 @@ __all__ = [
     "deterministic_seed",
     "enforce_no_text_constraint",
     "is_indic_language",
+    "sanitize_and_validate_svg",
+    "svg_to_webp_bytes",
 ]

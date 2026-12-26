@@ -9,9 +9,9 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 ProviderMode = Literal["mock", "live"]
 LLMProviderName = Literal["sarvam", "gemini", "groq", "mock"]
-ImageProviderName = Literal["flux", "fal", "gemini", "mock"]
+ImageProviderName = Literal["sarvam-svg", "flux", "fal", "gemini", "mock"]
 IndicTTSProviderName = Literal["sarvam", "mock"]
-GlobalTTSProviderName = Literal["cartesia", "elevenlabs", "bulbul", "mock"]
+GlobalTTSProviderName = Literal["bulbul", "cartesia", "elevenlabs", "mock"]
 STTProviderName = Literal["sarvam", "groq", "mock"]
 
 _CONFIG_PARENTS = Path(__file__).resolve().parents
@@ -105,29 +105,33 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("AKSHARA_PGVECTOR_DSN", "PGVECTOR_DSN"),
     )
 
-    # Provider routing switches
+    # Provider routing switches (defaults to 100% Sarvam AI — only SARVAM_API_KEY needed in live mode)
     akshara_provider_mode: ProviderMode = Field(
         default="mock",
         validation_alias=AliasChoices("AKSHARA_PROVIDER_MODE", "PROVIDER_MODE"),
     )
     llm_provider: LLMProviderName = Field(
-        default="mock",
+        default="sarvam",
         validation_alias=AliasChoices("LLM_PROVIDER", "AKSHARA_LLM_PROVIDER"),
     )
     image_provider: ImageProviderName = Field(
-        default="mock",
+        default="sarvam-svg",
         validation_alias=AliasChoices("IMAGE_PROVIDER", "AKSHARA_IMAGE_PROVIDER"),
     )
+    sarvam_comic_svg_model: str = Field(
+        default="deepseekv4.1-flash-1214",
+        validation_alias=AliasChoices("SARVAM_COMIC_SVG_MODEL", "AKSHARA_SARVAM_COMIC_SVG_MODEL"),
+    )
     tts_indic_provider: IndicTTSProviderName = Field(
-        default="mock",
+        default="sarvam",
         validation_alias=AliasChoices("TTS_INDIC_PROVIDER", "AKSHARA_TTS_INDIC_PROVIDER"),
     )
     tts_global_provider: GlobalTTSProviderName = Field(
-        default="mock",
+        default="bulbul",
         validation_alias=AliasChoices("TTS_GLOBAL_PROVIDER", "AKSHARA_TTS_GLOBAL_PROVIDER"),
     )
     stt_provider: STTProviderName = Field(
-        default="mock",
+        default="sarvam",
         validation_alias=AliasChoices("STT_PROVIDER", "AKSHARA_STT_PROVIDER"),
     )
 

@@ -20,20 +20,23 @@ Every reflowed paragraph, decoded formula, comic panel, translation, and spoken 
 
 ---
 
-## Sarvam AI Integration Table
+## 100% Sarvam AI Stack (Single `SARVAM_API_KEY`)
 
-All AI capabilities route through strict async `Protocol` interfaces in `apps/api/providers/` (`ProviderRegistry` in [router.py](apps/api/providers/router.py)), selected via `AKSHARA_PROVIDER_MODE=mock|live`.
+Akshara runs **every AI capability on Sarvam AI using a single `SARVAM_API_KEY`** — zero requirement for external image, LLM, TTS, or STT vendor keys. All integrations live behind async `Protocol` interfaces in `apps/api/providers/` (`ProviderRegistry` in [router.py](apps/api/providers/router.py)), selected via `AKSHARA_PROVIDER_MODE=mock|live`.
 
 | Sarvam Product / Model | Endpoint | Wired Backend File(s) | User-Facing Feature |
 | --- | --- | --- | --- |
-| **`sarvam-105b`** | `POST /v1/chat/completions` (`reasoning_effort: None`) | [sarvam.py](apps/api/providers/sarvam.py), [comic.py](apps/api/services/comic.py), [voice.py](apps/api/services/voice.py), [documents.py](apps/api/src/akshara_api/routes/documents.py) | Comic script planner, grounded **Ask Akshu** Q&A, and **Decode Formula** symbol explanations |
-| **`bulbul:v4-flash`** | `POST /text-to-speech` (persona speaker IDs) | [sarvam.py](apps/api/providers/sarvam.py), [voice.py](apps/api/services/voice.py) | Async chapter narration (`verbatim`), 2-host `podcast`, Hinglish code-mix, and spoken Akshu replies |
-| **`saaras:v4`** | `POST /speech-to-text` (`mode="codemix"` / `"transcribe"`) | [sarvam.py](apps/api/providers/sarvam.py), [routes/voice.py](apps/api/src/akshara_api/routes/voice.py) | Live microphone capture in **Ask Akshu** (`Web MediaRecorder` / `expo-audio`) |
-| **`sarvam-translate:v1`** | `POST /translate` | [sarvam.py](apps/api/providers/sarvam.py), [documents.py](apps/api/src/akshara_api/routes/documents.py) | Inline **Bilingual Tap-to-Translate** popover across Indic languages and English |
-| **Sarvam Vision (Doc AI)** | `POST /doc-ai/v1/job/parse` (`output_format="json"`) | [sarvam.py](apps/api/providers/sarvam.py), [ocr.py](apps/api/services/ocr.py) | Multilingual OCR fallback for scanned PDFs and photographed pages |
+| **`sarvam-105b`** | `POST /v1/chat/completions` (`reasoning_effort: None`) | [sarvam.py](apps/api/providers/sarvam.py), [comic.py](apps/api/services/comic.py), [documents.py](apps/api/src/akshara_api/routes/documents.py) | Comic script planner, SVG fallback, and **Decode Formula** symbol explanations |
+| **`sarvam-105b-conversations`** | `POST /v1/chat/completions` (reasoning off) | [sarvam.py](apps/api/providers/sarvam.py), [voice.py](apps/api/services/voice.py) | Low-latency grounded **Ask Akshu** voice Q&A & Hinglish code-mixed chat |
+| **`sarvam-prism`** | `POST /v2/systemone` (`noul` decision gate) | [sarvam.py](apps/api/providers/sarvam.py), [comic.py](apps/api/services/comic.py) | Flags `is_twist_or_key_insight` badges on pivotal comic panels |
+| **`deepseekv4.1-flash-1214`** _(Token Factory)_ | `POST /v2/chat/completions` (`reasoning_effort: "none"`) | [sarvam_svg.py](apps/api/providers/sarvam_svg.py), [comic.py](apps/api/services/comic.py) | Generates sanitized flat-ink editorial SVG panels rasterized to WebP via `resvg-py` |
+| **`bulbul:v4-flash`** | `POST /text-to-speech` (persona speaker IDs) | [sarvam.py](apps/api/providers/sarvam.py), [voice.py](apps/api/services/voice.py) | Async narration (`verbatim`), 2-host `podcast`, English + Indic + Hinglish TTS |
+| **`saaras:v4`** | `POST /speech-to-text` (`mode="codemix"` / `"transcribe"`) | [sarvam.py](apps/api/providers/sarvam.py), [routes/voice.py](apps/api/src/akshara_api/routes/voice.py) | Live microphone capture in **Ask Akshu** across Indian languages and English |
+| **`sarvam-translate:v1`** | `POST /translate` | [sarvam.py](apps/api/providers/sarvam.py), [documents.py](apps/api/src/akshara_api/routes/documents.py) | Inline **Bilingual Tap-to-Translate** popover across Indic scripts and English |
+| **Sarvam Vision (`doc-ai`)** | `POST /doc-ai/v1/job/parse` (`output_format="json"`) | [sarvam.py](apps/api/providers/sarvam.py), [ocr.py](apps/api/services/ocr.py) | Multilingual OCR fallback for scanned PDFs and photographed pages |
 | **`embeddinggemma-2`** | `POST /v2/embeddings` (task prefixes, 768-d) | [sarvam.py](apps/api/providers/sarvam.py), [voice.py](apps/api/services/voice.py) | Document-scoped semantic retrieval (SQLite cosine default, optional `pgvector`) |
 
-Global non-Indic fallbacks (`IMAGE_PROVIDER=flux|fal|gemini`, `TTS_GLOBAL_PROVIDER=cartesia|elevenlabs|bulbul`, `STT_PROVIDER=sarvam|groq`, `LLM_PROVIDER=sarvam|gemini|groq`) are wired cleanly in [router.py](apps/api/providers/router.py).
+Optional alternative providers (`flux`, `fal`, `gemini`, `groq`, `cartesia`, `elevenlabs`) remain available as opt-in env overrides in [router.py](apps/api/providers/router.py).
 
 ---
 
@@ -101,7 +104,7 @@ pnpm dev:web
 pnpm dev:app
 ```
 
-To switch to live AI APIs, edit `apps/api/.env` with `AKSHARA_PROVIDER_MODE=live` and your provider keys (`SARVAM_API_KEY`, `BFL_API_KEY` or `FAL_KEY`, `CARTESIA_API_KEY` or `ELEVENLABS_API_KEY`, `GROQ_API_KEY`), then inspect:
+To switch to live AI APIs, edit `apps/api/.env` with `AKSHARA_PROVIDER_MODE=live` and just your single `SARVAM_API_KEY` (powers all 9 Sarvam models — comic SVG generation, Prism insight scoring, conversations Q&A, formula decode, translate, Vision OCR, embeddings, Bulbul TTS, and Saaras STT), then inspect:
 
 ```bash
 curl http://localhost:8000/v1/health/providers
