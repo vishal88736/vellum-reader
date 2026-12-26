@@ -139,7 +139,7 @@ async def upload_document(
         if ext not in ALLOWED_UPLOAD_EXTS:
             ext = ".pdf" if source_type == "pdf" else ".epub" if source_type == "epub" else ".png"
 
-        content = await file.read()
+        content = await file.read(max_bytes + 1)
         if not content:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty.")
         if len(content) > max_bytes:

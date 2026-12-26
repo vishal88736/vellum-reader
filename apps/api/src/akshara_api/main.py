@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import logging
+import fcntl
+import tempfile
+import sqlite3
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from akshara_api.config import Settings, get_settings
@@ -40,9 +43,20 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
-        for warning in application.state.provider_registry.warnings:
-            logger.warning("Provider config warning: %s", warning)
-        yield
+        # The SQLite demo deployment owns one process and one persistent volume.
+        lock_path = cfg.storage_dir / ".api.lock"
+        with lock_path.open("a") as process_lock:
+            try:
+                fcntl.flock(process_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise RuntimeError("This storage directory already has an API process. Use one worker.") from exc
+            recovered = application.state.document_store.recover_interrupted_jobs()
+            if recovered:
+                logger.warning("Marked %s interrupted jobs as retryable failures", recovered)
+            for warning in application.state.provider_registry.warnings:
+                logger.warning("Provider config warning: %s", warning)
+            yield
+
 
     application = FastAPI(
         title=cfg.app_name,
@@ -95,6 +109,18 @@ def create_app(
             version=cfg.version,
             environment=cfg.env,
         )
+
+    @application.get("/ready", tags=["system"])
+    def ready() -> dict[str, str]:
+        try:
+            application.state.document_store.check_ready()
+            with tempfile.TemporaryFile(dir=cfg.storage_dir) as probe:
+                probe.write(b"ready")
+                probe.flush()
+        except (OSError, sqlite3.Error) as exc:
+            logger.warning("Storage readiness check failed: %s", type(exc).__name__)
+            raise HTTPException(status_code=503, detail="Storage unavailable") from exc
+        return {"status": "ready", "storage": "writable"}
 
     @application.get("/v1/health/providers", tags=["system"])
     async def health_providers() -> dict[str, object]:

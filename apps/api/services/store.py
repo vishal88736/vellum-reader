@@ -136,6 +136,45 @@ class DocumentStore:
                 """
             )
 
+    def recover_interrupted_jobs(self) -> int:
+        """Fail abandoned jobs when the sole API process starts."""
+        message = "Processing was interrupted by a server restart. Please retry."
+        recovered = 0
+        with self._lock, self._connect() as conn:
+            for table in ("documents", "comic_chapters", "audio_jobs"):
+                stage = ", stage = 'failed'" if table == "documents" else ""
+                result = conn.execute(
+                    f"UPDATE {table} SET status = 'failed', error = ?, updated_at = ?{stage} "
+                    "WHERE status NOT IN ('ready', 'failed')",
+                    (message, _utc_now()),
+                )
+                recovered += result.rowcount
+        return recovered
+
+    def check_ready(self) -> None:
+        """Exercise database writes and roll them back without changing user records."""
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("UPDATE documents SET updated_at = updated_at WHERE id = ''")
+            conn.rollback()
+
+    def start_comic_job(self, document_id: str, chapter_index: int, **options):
+        with self._lock:
+            existing = self.get_comic_job(document_id, chapter_index)
+            if existing and existing.status not in {"ready", "failed"}:
+                return existing, False
+            return self.upsert_comic_job(document_id, chapter_index, status="queued", **options), True
+
+    def start_audio_job(self, document_id: str, chapter_index: int, **options):
+        with self._lock:
+            existing = self.get_audio_job(
+                document_id, chapter_index, mode=options["mode"],
+                language=options["language"], code_mix=options["code_mix"],
+            )
+            if existing and existing.status not in {"ready", "failed"}:
+                return existing, False
+            return self.upsert_audio_job(document_id, chapter_index, status="queued", **options), True
+
     def create_document(
         self,
         record: DocumentRecord,

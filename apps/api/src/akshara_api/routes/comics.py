@@ -101,23 +101,28 @@ async def generate_comic_chapter(
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
-    blocks, total = store.get_blocks(document_id, chapter=chapter_index, offset=0, limit=200)
+    blocks = [block for block in store.get_all_document_blocks(document_id) if block.chapter_index == chapter_index]
+    total = len(blocks)
     if total == 0 or not blocks:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"No content blocks found for chapter {chapter_index}.",
         )
 
-    job = store.upsert_comic_job(
+    job, started = store.start_comic_job(
         document_id,
         chapter_index,
-        status="queued",
         style=payload.style,
         target_language=payload.target_language,
         total_panels=min(payload.max_panels, len(blocks)),
         rendered_panels=0,
         progress_percent=5,
     )
+
+    if not started:
+        if job.style != payload.style or job.target_language != payload.target_language:
+            raise HTTPException(status_code=409, detail="Another comic style or language is being generated. Wait for it to finish.")
+        return job
 
     background_tasks.add_task(
         _run_comic_job,

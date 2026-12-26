@@ -226,6 +226,8 @@ export function ComicView({
 
   const columns = !isWide ? 1 : width >= 1120 && comic?.panels.length !== 4 ? 3 : 2;
 
+  const generationVersion = useRef(0);
+
   const scrollRef = useRef<ScrollViewInstance>(null);
   const panelOffsets = useRef<Record<string, number>>({});
 
@@ -239,6 +241,8 @@ export function ComicView({
 
   const runGeneration = useCallback(
     async (chosenStyle: ComicStyle) => {
+      if (generating || blocks.length === 0) return;
+      const version = ++generationVersion.current;
       setError(null);
       setGenerating(true);
       setProofPanel(null);
@@ -255,6 +259,7 @@ export function ComicView({
         });
         setProgress({ rendered: 0, total: built.panels.length, percent: 45, status: "rendering_panels" });
         await new Promise((resolve) => setTimeout(resolve, 180));
+        if (version !== generationVersion.current) return;
         setComic(built);
         setProgress({
           rendered: built.panels.length,
@@ -281,9 +286,11 @@ export function ComicView({
           status: started.status,
         });
 
-        for (let i = 0; i < 60; i += 1) {
+        for (let i = 0; i < 400; i += 1) {
           await new Promise((resolve) => setTimeout(resolve, 750));
+          if (version !== generationVersion.current) return;
           const job = await fetchComicJob(documentId, chapterIndex);
+          if (version !== generationVersion.current) return;
           if (!job) continue;
           setProgress({
             rendered: job.rendered_panels,
@@ -304,35 +311,24 @@ export function ComicView({
         }
         setError("Comic generation timed out.");
       } catch {
-        // Fallback smoothly to grounded client comic chapter if API is offline.
-        const fallback = {
-          ...buildSampleComicChapter({
-            documentId,
-            documentTitle,
-            chapterIndex,
-            blocks,
-            style: chosenStyle,
-            targetLanguage,
-          }),
-          fallback_used: true,
-        };
-        setComic(fallback);
-        setProgress({
-          rendered: fallback.panels.length,
-          total: fallback.panels.length,
-          percent: 100,
-          status: "ready",
-        });
+        if (version !== generationVersion.current) return;
+        setError("Could not reach comic generation. Check your connection and try again.");
       } finally {
-        setGenerating(false);
+        if (version === generationVersion.current) setGenerating(false);
       }
     },
-    [blocks, chapterIndex, documentId, documentTitle, targetLanguage],
+    [blocks, chapterIndex, documentId, documentTitle, targetLanguage, generating],
   );
 
   // Auto-load existing comic chapter or generate sample comic chapter on entry
   useEffect(() => {
     let alive = true;
+    generationVersion.current += 1;
+    setComic(null);
+    setGenerating(false);
+    setError(null);
+    setProofPanel(null);
+    panelOffsets.current = {};
     const bootstrap = async () => {
       if (blocks.length === 0) return;
       if (isSampleDocument(documentId)) {
@@ -370,6 +366,7 @@ export function ComicView({
     void bootstrap();
     return () => {
       alive = false;
+      generationVersion.current += 1;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentId, chapterIndex, blocks.length]);
@@ -390,6 +387,8 @@ export function ComicView({
   useEffect(() => {
     if (Platform.OS !== "web" || !comic || comic.panels.length === 0) return;
     const handleKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, button, [contenteditable=true]")) return;
       const idx = Math.max(
         0,
         comic.panels.findIndex((p) => p.panel_id === selectedPanelId),
@@ -552,6 +551,9 @@ export function ComicView({
                 return (
                   <Pressable
                     key={opt.id}
+                    disabled={generating}
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: generating, selected: active }}
                     onPress={() => {
                       setStyle(opt.id);
                       void runGeneration(opt.id);
@@ -588,6 +590,9 @@ export function ComicView({
                 </Text>
               )}
               <Pressable
+                disabled={generating || blocks.length === 0}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: generating || blocks.length === 0 }}
                 onPress={() => void runGeneration(style)}
                 style={{
                   paddingHorizontal: 13,
@@ -602,6 +607,8 @@ export function ComicView({
               </Pressable>
             </View>
           </View>
+
+          {error && comic && <Text accessibilityRole="alert" style={{ color: colors.terracotta }}>{error}</Text>}
 
           {/* Empty / Generating state: Akshu thinking with panel-by-panel progress */}
           {(generating || !comic) && (
@@ -626,7 +633,7 @@ export function ComicView({
                     ? error
                     : generating
                       ? `${progress.status.replace("_", " ")} · Panel ${progress.rendered}/${progress.total || "…"} (${progress.percent}%)`
-                      : "Grounded script planner locks character continuity and links every panel to its exact source block."}
+                      : "Follow the chapter as an illustrated story. Select a panel to read its source."}
                 </Text>
                 {generating && (
                   <View
@@ -738,8 +745,9 @@ export function ComicView({
                       ) : (
                         <Image
                           source={{ uri: absoluteApiUrl(panel.image_url) }}
-                          style={{ width: "100%", aspectRatio: 4 / 3, backgroundColor: mutedBg }}
-                          resizeMode="cover"
+                          style={{ width: "100%", aspectRatio: comic.style === "webtoon" ? 3 / 4 : 4 / 3, backgroundColor: mutedBg }}
+                          resizeMode="contain"
+                          accessibilityLabel={panel.caption}
                         />
                       )}
 
@@ -756,7 +764,7 @@ export function ComicView({
                         }}
                       >
                         <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: colors.surface }}>
-                          {idx + 1} · {panel.source_block_ids[0]}
+                          {idx + 1}
                         </Text>
                       </View>
 

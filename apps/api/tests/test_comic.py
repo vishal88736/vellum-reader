@@ -229,3 +229,18 @@ def test_comic_rest_endpoints_end_to_end(tmp_path: Path) -> None:
         ).status_code
         == 404
     )
+
+
+def test_regenerated_styles_keep_distinct_retrievable_images(tmp_path: Path) -> None:
+    pipeline = ComicGenerationPipeline(tmp_path)
+    chapters = [pipeline.generate_chapter(
+        document_id="doc_styles", document_title="Memory", chapter_index=0,
+        blocks=_sample_blocks(), style=style, target_language="en", max_panels=1,
+    ) for style in ("editorial_ink", "webtoon", "editorial_ink")]
+    urls = [chapter.panels[0].image_url for chapter in chapters]
+    assert len(set(urls)) == 3
+    for chapter in chapters:
+        filename = chapter.panels[0].image_url.rsplit("/", 1)[-1]
+        image = pipeline.find_panel_file("doc_styles", 0, filename)
+        assert image is not None
+        assert chapter.style in image.parent.name

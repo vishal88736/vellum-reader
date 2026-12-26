@@ -137,22 +137,25 @@ async def generate_chapter_audio(
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
-    blocks, total = store.get_blocks(document_id, chapter=chapter_index, offset=0, limit=200)
+    blocks = [block for block in store.get_all_document_blocks(document_id) if block.chapter_index == chapter_index]
+    total = len(blocks)
     if total == 0 or not blocks:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"No content blocks found for chapter {chapter_index}.",
         )
 
-    job = store.upsert_audio_job(
+    job, started = store.start_audio_job(
         document_id,
         chapter_index,
         mode=payload.mode,
         language=payload.language,
         code_mix=payload.code_mix,
-        status="queued",
         progress=0,
     )
+    if not started:
+        return job
+
     background_tasks.add_task(
         _run_audio_job,
         store,

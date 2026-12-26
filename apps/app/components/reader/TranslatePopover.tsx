@@ -61,11 +61,14 @@ export function TranslatePopover({
   const [result, setResult] = useState<TranslateBlockResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!target) return;
     let alive = true;
     setLoading(true);
+    setResult(null);
+    setError(null);
     setSaved(false);
     translateBlockSelection({
       documentId,
@@ -78,6 +81,9 @@ export function TranslatePopover({
         if (!alive) return;
         setResult(res);
         onFallbackChange?.(Boolean(res.fallback_used));
+      })
+      .catch(() => {
+        if (alive) setError("Translation unavailable. Try selecting a language again.");
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -195,7 +201,7 @@ export function TranslatePopover({
               color: ink,
             }}
           >
-            {result?.translated_text}
+            {error ?? result?.translated_text}
           </Text>
         )}
       </View>
@@ -208,7 +214,7 @@ export function TranslatePopover({
 
       <Pressable
         onPress={handleSave}
-        disabled={loading || saved}
+        disabled={loading || saved || !result}
         className="flex-row items-center justify-center gap-2"
         style={{
           backgroundColor: saved ? colors.cardBg : colors.terracotta,

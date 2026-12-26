@@ -307,12 +307,20 @@ export async function fetchDocumentBlocks(
   const sample = SAMPLE_BLOCKS[documentId];
   if (sample) return sample;
 
-  const resp = await fetch(
-    `${API_BASE_URL}/v1/documents/${documentId}/blocks?chapter=${chapter}&page=${page}&page_size=${pageSize}`,
-  );
-  if (!resp.ok) throw new Error(`Failed to fetch blocks (HTTP ${resp.status})`);
-  const parsed = BlocksPageResponseSchema.parse(await resp.json());
-  return parsed.items;
+  const items: ContentBlock[] = [];
+  let currentPage = page;
+  let totalPages = page;
+  do {
+    const resp = await fetch(
+      `${API_BASE_URL}/v1/documents/${documentId}/blocks?chapter=${chapter}&page=${currentPage}&page_size=${pageSize}`,
+    );
+    if (!resp.ok) throw new Error(`Failed to fetch blocks (HTTP ${resp.status})`);
+    const parsed = BlocksPageResponseSchema.parse(await resp.json());
+    items.push(...parsed.items);
+    totalPages = parsed.total_pages;
+    currentPage += 1;
+  } while (currentPage <= totalPages);
+  return items;
 }
 
 export async function fetchPagePreview(
@@ -387,6 +395,7 @@ export async function translateBlockSelection(params: {
     source_language: srcLang,
     target_language: params.targetLanguage,
     provider: "offline-fallback",
+    fallback_used: true,
     note: hit
       ? "Local glossary match — connect apps/api with SARVAM_API_KEY for full neural translation."
       : "Offline preview — connect apps/api with SARVAM_API_KEY for full sentence translation.",

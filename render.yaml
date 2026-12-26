@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: vellum-api
+    runtime: docker
+    dockerContext: ./apps/api
+    dockerfilePath: ./apps/api/Dockerfile
+    plan: starter
+    healthCheckPath: /ready
+    disk:
+      name: vellum-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: AKSHARA_STORAGE_DIR
+        value: /app/data
+      - key: AKSHARA_PROVIDER_MODE
+        value: live
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
