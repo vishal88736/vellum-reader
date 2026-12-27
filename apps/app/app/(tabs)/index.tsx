@@ -1,3 +1,4 @@
+import { monitorUpload } from "@/lib/ingestion";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AkshuMascot } from "@akshara/akshu";
 import type { DocumentSummary } from "@akshara/schema";
@@ -30,9 +31,8 @@ import {
 } from "@/components/Icons";
 import {
   SAMPLE_DOCUMENTS,
-  fetchDocumentBlocks,
+  fetchBookForOffline,
   fetchDocuments,
-  fetchDocumentStatus,
   uploadDocumentFile,
 } from "@/lib/api";
 import { useAksharaStore, toLocalDateKey, type ReaderMode } from "@/lib/store";
@@ -151,7 +151,12 @@ export default function TodayScreen() {
       markDocOffline(doc.id, false);
       return;
     }
-    const blocks = await fetchDocumentBlocks(doc.id).catch(() => []);
+    const blocks = await fetchBookForOffline(doc).catch(() => null);
+    if (!blocks) {
+      setUploadJob({ active: true, documentId: doc.id, fileName: doc.title, stage: "failed",
+        progressPercent: 0, error: "Unable to download the complete book. Check your connection and retry." });
+      return;
+    }
     await downloadDocumentForOffline(doc, blocks);
     markDocOffline(doc.id, true);
   };
@@ -169,32 +174,6 @@ export default function TodayScreen() {
     loadLibrary();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const pollUntilReady = useCallback(
-    async (documentId: string) => {
-      for (let attempt = 0; attempt < 60; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 900));
-        try {
-          const st = await fetchDocumentStatus(documentId);
-          setUploadJob({
-            stage: st.stage,
-            progressPercent: st.progress_percent,
-            error: st.error,
-          });
-          if (st.status === "ready") {
-            const live = await fetchDocuments();
-            if (live.length > 0) setDocuments(live);
-            setTimeout(() => resetUploadJob(), 900);
-            return;
-          }
-          if (st.status === "failed") return;
-        } catch {
-          // retry briefly
-        }
-      }
-    },
-    [resetUploadJob, setDocuments, setUploadJob],
-  );
 
   const startUpload = useCallback(
     async (asset: { uri: string; name: string; mimeType?: string; file?: File }) => {
@@ -223,7 +202,7 @@ export default function TodayScreen() {
           total_chapters: 1,
           total_blocks: 0,
         });
-        await pollUntilReady(res.document_id);
+        await monitorUpload(res.document_id);
       } catch (err) {
         setUploadJob({
           stage: "failed",
@@ -235,7 +214,7 @@ export default function TodayScreen() {
         });
       }
     },
-    [pollUntilReady, setUploadJob, upsertDocument],
+    [setUploadJob, upsertDocument],
   );
 
   const handlePickDocument = async () => {

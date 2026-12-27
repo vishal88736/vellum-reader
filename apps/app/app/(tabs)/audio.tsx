@@ -36,7 +36,7 @@ export default function AudioTabScreen() {
       <VoiceStage
         documentId={activeDoc.id}
         documentTitle={activeDoc.title}
-        chapterIndex={0}
+        chapterIndex={blocks[0]?.chapter_index ?? 0}
         blocks={blocks}
         onCiteBlock={(blockId) => {
           setActiveBlockId(blockId);

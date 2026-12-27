@@ -11,6 +11,8 @@ services:
       mountPath: /app/data
       sizeGB: 1
     envVars:
+      - key: INSTALL_CLOUD
+        value: "true"
       - key: AKSHARA_STORAGE_DIR
         value: /app/data
       - key: AKSHARA_PROVIDER_MODE

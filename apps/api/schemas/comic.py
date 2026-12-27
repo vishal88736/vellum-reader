@@ -42,6 +42,7 @@ class ComicPanel(StrictComicModel):
     panel_id: str = Field(min_length=1, max_length=64)
     source_block_ids: list[str] = Field(min_length=1)
     scene_prompt: str = Field(min_length=1, max_length=1200)
+    significance: str = Field(default="", max_length=500)
     caption: str = Field(min_length=1, max_length=500)
     dialogue: list[ComicDialogueLine] = Field(default_factory=list)
     is_twist_or_key_insight: bool = False
@@ -61,7 +62,7 @@ class ComicChapter(StrictComicModel):
 class GenerateComicRequest(StrictComicModel):
     style: ComicStyle = "editorial_ink"
     target_language: str = Field(default="en", min_length=2, max_length=16)
-    max_panels: int = Field(default=6, ge=1, le=12)
+    max_panels: int | None = Field(default=None, ge=1, le=24)
 
 
 class ComicJobResponse(StrictComicModel):

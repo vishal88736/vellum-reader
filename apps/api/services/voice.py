@@ -731,6 +731,7 @@ class VoicePipelineService:
         storage_dir: Path,
         *,
         tts_provider: TTSProvider | None = None,
+        translator: SarvamProvider | None = None,
         retriever: DocumentRetriever | None = None,
         llm_provider: LLMProvider | None = None,
         embedding_provider: EmbeddingProvider | None = None,
@@ -740,6 +741,7 @@ class VoicePipelineService:
         self.storage_dir = Path(storage_dir)
         self._is_live = is_live
         self._llm = llm_provider
+        self._translator = translator
         self._tts = tts_provider or get_tts_provider(is_live=is_live)
 
         if retriever is not None:
@@ -783,6 +785,7 @@ class VoicePipelineService:
         mode: AudioMode,
         language: str,
         code_mix: bool = False,
+        source_language: str = "en",
         on_progress: AudioProgressCallback | None = None,
     ) -> ChapterAudioResponse:
         if not blocks:
@@ -798,7 +801,7 @@ class VoicePipelineService:
 
         safe_lang = re.sub(r"[^a-zA-Z0-9_-]", "", language.lower()) or "en"
         suffix = "mix" if code_mix else "std"
-        filename = f"ch{chapter_index:02d}_{mode}_{safe_lang}_{suffix}.wav"
+        filename = f"ch{chapter_index:02d}_{mode}_{safe_lang}_{suffix}_localized.wav"
         out_path = self.audio_dir(document_id) / filename
 
         entries_meta: list[tuple[str, int, str, str]] = []
@@ -814,6 +817,29 @@ class VoicePipelineService:
             for t_idx, turn in enumerate(turns):
                 entries_meta.append((turn.block_id, t_idx, turn.text, turn.speaker))
 
+        # Localize before synthesis so the highlighted text matches the spoken words.
+        source = source_language.lower().split("-")[0]
+        if mode == "podcast" or source == "und":
+            source = "en"
+        target = language.lower().split("-")[0]
+        if self._translator and source != target:
+            localized = []
+            for bid, index, text, speaker in entries_meta:
+                if any(c.isalpha() for c in text):
+                    pieces = []
+                    for start in range(0, len(text), 1800):
+                        translated = _run_async(self._translator.translate_text(
+                            text[start:start + 1800], source_language=source, target_language=target,
+                        ))
+                        if not translated.strip():
+                            raise ValueError("Narration translation returned no text.")
+                        pieces.append(translated)
+                    text = " ".join(pieces)
+                localized.append((bid, index, text, speaker))
+                report("generating", 10 + int(30 * len(localized) / len(entries_meta)))
+            entries_meta = localized
+
+        synthesis_start = 40 if self._translator and source != target else 10
         segments: list[tuple[bytes, int]] = []
         total = max(1, len(entries_meta))
         for idx, (_, _, text, speaker) in enumerate(entries_meta, start=1):
@@ -824,7 +850,7 @@ class VoicePipelineService:
                 code_mix=code_mix,
             )
             segments.append(_extract_pcm16_from_wav(wav_bytes))
-            report("generating", min(95, 10 + int((idx / total) * 85)))
+            report("generating", synthesis_start + int((idx / total) * (95 - synthesis_start)))
 
         combined_wav, spans, duration_ms = _concat_wav_segments(segments)
         out_path.write_bytes(combined_wav)

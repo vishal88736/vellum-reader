@@ -60,7 +60,7 @@ jobs:
 
       - name: Install backend dependencies
         working-directory: apps/api
-        run: uv sync --extra dev
+        run: uv sync --extra dev --extra cloud
 
       - name: Bytecode check & pytest
         working-directory: apps/api

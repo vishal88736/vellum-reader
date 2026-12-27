@@ -1,9 +1,11 @@
+import sampleBlocks from "../../api/services/sample_blocks.json";
 import {
   AskAkshuResponseSchema,
   BlockDecodeResponseSchema,
   BlocksPageResponseSchema,
   ChapterAudioJobResponseSchema,
   ComicJobResponseSchema,
+  ContentBlockSchema,
   DocumentListResponseSchema,
   DocumentStatusResponseSchema,
   PagePreviewResponseSchema,
@@ -77,142 +79,9 @@ export const SAMPLE_DOCUMENTS: DocumentSummary[] = [
   },
 ];
 
-export const SAMPLE_BLOCKS: Record<string, ContentBlock[]> = {
-  sample_attention: [
-    {
-      block_id: "ch01_p001",
-      chapter_index: 0,
-      page_number: 1,
-      type: "heading",
-      text: "Attention, Reflow, and Retention",
-      bbox: [0.09, 0.08, 0.89, 0.14],
-      figure_url: null,
-      citation_refs: [],
-    },
-    {
-      block_id: "ch01_p002",
-      chapter_index: 0,
-      page_number: 1,
-      type: "paragraph",
-      text: "Calm editorial typography lowers cognitive friction across long research papers and classic books. When multi-column PDFs are reflowed into a focused 65-character stream, reading speed and memory retention rise measurably [1].",
-      bbox: [0.09, 0.17, 0.48, 0.31],
-      figure_url: null,
-      citation_refs: ["1"],
-    },
-    {
-      block_id: "ch01_p003",
-      chapter_index: 0,
-      page_number: 1,
-      type: "equation",
-      text: "R(t) = e^(-t / S)",
-      bbox: [0.09, 0.34, 0.48, 0.42],
-      figure_url: null,
-      citation_refs: [],
-    },
-    {
-      block_id: "ch01_p004",
-      chapter_index: 0,
-      page_number: 1,
-      type: "paragraph",
-      text: "In the decay curve above, where R is retention score, t denotes time elapsed since last recall, and S represents memory stability strengthened by active questioning [2]. Tap any word here to inspect a bilingual translation and save it to your Vault.",
-      bbox: [0.09, 0.45, 0.48, 0.59],
-      figure_url: null,
-      citation_refs: ["2"],
-    },
-    {
-      block_id: "ch01_p005",
-      chapter_index: 0,
-      page_number: 1,
-      type: "table",
-      text: "| Layout | Line Height | Comprehension |\n| --- | --- | --- |\n| Raw 2-Col PDF | 1.15× | Baseline |\n| Reflow Latin | 1.55× | +18% |\n| Reflow Indic | 1.75× | +26% |",
-      bbox: [0.53, 0.17, 0.91, 0.34],
-      figure_url: null,
-      citation_refs: [],
-    },
-    {
-      block_id: "ch01_p006",
-      chapter_index: 0,
-      page_number: 1,
-      type: "figure",
-      text: "Figure 1.1 — Editorial focus beam highlighting a single paragraph while muting peripheral blocks.",
-      bbox: [0.53, 0.38, 0.91, 0.58],
-      figure_url: null,
-      citation_refs: [],
-    },
-    {
-      block_id: "ch01_p007",
-      chapter_index: 0,
-      page_number: 2,
-      type: "quote",
-      text: "To read well is to listen twice: once to the author's words, and once to the quiet geometry of the page.",
-      bbox: [0.12, 0.14, 0.88, 0.25],
-      figure_url: null,
-      citation_refs: [],
-    },
-    {
-      block_id: "ch01_p008",
-      chapter_index: 0,
-      page_number: 2,
-      type: "footnote",
-      text: "1. Line-height 1.75× preserves Devanagari matras, chandrabindu, and anusvara clearance across display densities.",
-      bbox: [0.09, 0.84, 0.86, 0.91],
-      figure_url: null,
-      citation_refs: [],
-    },
-  ],
-  sample_akshara_sanskrit: [
-    {
-      block_id: "ch01_p001",
-      chapter_index: 0,
-      page_number: 1,
-      type: "heading",
-      text: "अक्षर — न क्षरति इति अक्षरः",
-      bbox: [0.1, 0.1, 0.9, 0.18],
-      figure_url: null,
-      citation_refs: [],
-    },
-    {
-      block_id: "ch01_p002",
-      chapter_index: 0,
-      page_number: 1,
-      type: "paragraph",
-      text: "संस्कृत वाङ्मय में अक्षर का अर्थ है वह ध्वनि अथवा ज्ञान जो समय के साथ नष्ट न हो। पठन की स्पष्टता और स्थिर ध्यान से स्मृति गहरी होती है।",
-      bbox: [0.1, 0.22, 0.9, 0.36],
-      figure_url: null,
-      citation_refs: [],
-    },
-    {
-      block_id: "ch01_p003",
-      chapter_index: 0,
-      page_number: 1,
-      type: "quote",
-      text: "विद्यया अमृतम् अश्नुते — Through living knowledge, one tastes what endures beyond the moment.",
-      bbox: [0.12, 0.4, 0.88, 0.52],
-      figure_url: null,
-      citation_refs: [],
-    },
-    {
-      block_id: "ch01_p004",
-      chapter_index: 0,
-      page_number: 1,
-      type: "paragraph",
-      text: "Tap any word or sentence above to translate between Devanagari and English, or toggle the Ink Night theme in the AA sheet for quiet late-evening reading.",
-      bbox: [0.1, 0.56, 0.9, 0.69],
-      figure_url: null,
-      citation_refs: [],
-    },
-    {
-      block_id: "ch01_p005",
-      chapter_index: 0,
-      page_number: 1,
-      type: "footnote",
-      text: "Note: Indic typography defaults to 1.75× line-height so upper and lower diacritics never collide.",
-      bbox: [0.1, 0.83, 0.88, 0.9],
-      figure_url: null,
-      citation_refs: [],
-    },
-  ],
-};
+export const SAMPLE_BLOCKS: Record<string, ContentBlock[]> = Object.fromEntries(
+  Object.entries(sampleBlocks).map(([id, blocks]) => [id, ContentBlockSchema.array().parse(blocks)]),
+);
 
 const OFFLINE_WORD_TRANSLATIONS: Record<string, Record<string, string>> = {
   hi: {
@@ -323,6 +192,17 @@ export async function fetchDocumentBlocks(
   return items;
 }
 
+export async function fetchBookForOffline(doc: DocumentSummary): Promise<ContentBlock[]> {
+  const blocks: ContentBlock[] = [];
+  for (let i = 0; i < Math.max(1, doc.total_chapters); i++) {
+    blocks.push(...await fetchDocumentBlocks(doc.id, i, 1, 200));
+  }
+  if (!blocks.length || (doc.total_blocks && blocks.length !== doc.total_blocks)) {
+    throw new Error("Book download incomplete. Wait for processing to finish and retry.");
+  }
+  return blocks;
+}
+
 export async function fetchPagePreview(
   documentId: string,
   pageNumber: number,
@@ -357,28 +237,25 @@ export async function translateBlockSelection(params: {
   sourceLanguage?: string;
   targetLanguage: string;
 }): Promise<TranslateBlockResponse> {
-  const isSample = params.documentId.startsWith("sample_");
-  if (!isSample) {
-    try {
-      const resp = await fetch(
-        `${API_BASE_URL}/v1/documents/${params.documentId}/translate-block`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            block_id: params.blockId,
-            selection: params.selection,
-            target_language: params.targetLanguage,
-            source_language: params.sourceLanguage ?? null,
-          }),
-        },
-      );
-      if (resp.ok) {
-        return TranslateBlockResponseSchema.parse(await resp.json());
-      }
-    } catch {
-      // Fall through to deterministic offline glossary preview.
+  try {
+    const resp = await fetch(
+      `${API_BASE_URL}/v1/documents/${params.documentId}/translate-block`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          block_id: params.blockId,
+          selection: params.selection,
+          target_language: params.targetLanguage,
+          source_language: params.sourceLanguage ?? null,
+        }),
+      },
+    );
+    if (resp.ok) {
+      return TranslateBlockResponseSchema.parse(await resp.json());
     }
+  } catch {
+    // Fall through to deterministic offline glossary preview.
   }
 
   const cleanKey = params.selection.replace(/[.,;:!?'"()\[\]।—–]/g, "").trim().toLowerCase();
@@ -425,7 +302,7 @@ export function buildSampleComicChapter(params: {
 }): ComicChapter {
   const { documentId, documentTitle, chapterIndex, blocks, style, targetLanguage } = params;
   const groups: ContentBlock[][] = [];
-  const step = Math.max(1, Math.ceil(blocks.length / 6));
+  const step = Math.max(1, Math.ceil(Math.sqrt(blocks.length)));
   for (let i = 0; i < blocks.length; i += step) {
     groups.push(blocks.slice(i, i + step));
   }
@@ -520,7 +397,7 @@ export async function triggerComicGeneration(params: {
       body: JSON.stringify({
         style: params.style,
         target_language: params.targetLanguage,
-        max_panels: params.maxPanels ?? 6,
+        max_panels: params.maxPanels,
       }),
     },
   );
@@ -601,11 +478,13 @@ export async function generateChapterAudio(params: {
   mode: AudioMode;
   language: string;
   codeMix: boolean;
+  signal?: AbortSignal;
   onProgress?: (job: ChapterAudioJobResponse) => void;
 }): Promise<ChapterAudioResponse> {
   const postResp = await fetch(
     `${API_BASE_URL}/v1/documents/${params.documentId}/chapters/${params.chapterIndex}/audio`,
     {
+      signal: params.signal,
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -633,18 +512,26 @@ export async function generateChapterAudio(params: {
   const query = `mode=${encodeURIComponent(params.mode)}&language=${encodeURIComponent(params.language)}&code_mix=${params.codeMix ? "true" : "false"}`;
   let delayMs = 350;
 
-  for (let attempt = 0; attempt < 60; attempt += 1) {
+  // A book chapter can take many minutes. Only time out a stalled job.
+  let lastProgressAt = Date.now();
+  let previousUpdate = initial.updated_at;
+  while (Date.now() - lastProgressAt < 10 * 60_000) {
     await new Promise((resolve) => setTimeout(resolve, delayMs));
     delayMs = Math.min(1800, Math.round(delayMs * 1.35));
 
     const pollResp = await fetch(
       `${API_BASE_URL}/v1/documents/${params.documentId}/chapters/${params.chapterIndex}/audio?${query}`,
+      { signal: params.signal },
     );
     if (!pollResp.ok) {
       if (pollResp.status === 404) continue;
       throw new Error(`Audio status check failed (HTTP ${pollResp.status})`);
     }
     const job = ChapterAudioJobResponseSchema.parse(await pollResp.json());
+    if (job.updated_at !== previousUpdate) {
+      lastProgressAt = Date.now();
+      previousUpdate = job.updated_at;
+    }
     params.onProgress?.(job);
 
     if (job.status === "ready" && job.track) {

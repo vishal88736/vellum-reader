@@ -9,6 +9,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
 from schemas.document import (
     EDITORIAL_COVER_COLORS,
@@ -178,16 +179,7 @@ async def upload_document(
         stage="queued",
     )
 
-    background_tasks.add_task(
-        _run_ingestion_job,
-        store,
-        pipeline,
-        document_id,
-        source_type,
-        source_path=source_path,
-        source_url=source_url,
-        language_hint=language_hint,
-    )
+    await request.app.state.jobs.submit(background_tasks, "ingest", {"document_id": document_id, "language_hint": language_hint})
 
     return UploadDocumentResponse(
         document_id=document_id,
@@ -275,7 +267,7 @@ async def get_document_page_preview(
         _, width, height = pipeline.render_page_preview(
             document_id,
             page_num,
-            source_path=Path(source_path_str),
+            source_path=await run_in_threadpool(request.app.state.artifacts.restore, Path(source_path_str)),
             source_type=source_type,
         )
     except IndexError as exc:
@@ -332,13 +324,14 @@ async def get_document_page_image(
         webp_path, _, _ = pipeline.render_page_preview(
             document_id,
             page_num,
-            source_path=Path(source_path_str),
+            source_path=await run_in_threadpool(request.app.state.artifacts.restore, Path(source_path_str)),
             source_type=source_type,
         )
     except (IndexError, FileNotFoundError) as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
-    return FileResponse(
+    return await run_in_threadpool(
+        request.app.state.artifacts.response,
         webp_path,
         media_type="image/webp",
         headers={"Cache-Control": "public, max-age=86400"},
@@ -352,15 +345,16 @@ async def get_document_figure(
     filename: str,
 ) -> FileResponse:
     safe_name = Path(filename).name
-    if safe_name != filename or ".." in filename:
+    if document_id in {".", ".."} or safe_name != filename or ".." in filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid figure filename.")
 
     pipeline = _get_pipeline(request)
     fig_path = pipeline.storage_dir / "documents" / document_id / "figures" / safe_name
-    if not fig_path.exists():
+    if not request.app.state.artifacts.available(fig_path):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Figure not found.")
 
-    return FileResponse(
+    return await run_in_threadpool(
+        request.app.state.artifacts.response,
         fig_path,
         media_type="image/webp",
         headers={"Cache-Control": "public, max-age=86400"},
@@ -417,15 +411,17 @@ async def translate_block(
 ) -> TranslateBlockResponse:
     store = _get_store(request)
     doc = store.get_document_summary(document_id)
-    if doc is None:
+    sample_languages = {"sample_attention": "en", "sample_akshara_sanskrit": "sa"}
+    if doc is None and document_id not in sample_languages:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
-    block = store.get_block(document_id, payload.block_id)
+    block = store.get_block(document_id, payload.block_id) if doc else None
     source_text = (payload.selection or payload.text or (block.text if block else "")).strip()
     if not source_text:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Block text not found.")
 
-    src_lang = (payload.source_language or doc.detected_language or "en").lower().split("-")[0]
+    detected = doc.detected_language if doc else sample_languages[document_id]
+    src_lang = (payload.source_language or detected or "en").lower().split("-")[0]
     tgt_lang = payload.target_language.lower().split("-")[0]
     registry = request.app.state.provider_registry
     is_live = registry.settings.akshara_provider_mode == "live"

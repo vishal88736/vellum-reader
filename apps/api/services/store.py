@@ -315,9 +315,35 @@ class DocumentStore:
                 return None
             return self._row_to_summary(row)
 
+    def ensure_sample(self, document_id: str) -> None:
+        """Materialize bundled text for the regular audio job and its foreign keys."""
+        samples = {
+            "sample_attention": ("Attention & Long-Form Memory", "en"),
+            "sample_akshara_sanskrit": ("अक्षर — Sound, Script & Clarity", "sa"),
+        }
+        if document_id not in samples:
+            return
+        with self._lock:
+            existing = self.get_document_summary(document_id)
+            if existing and existing.total_blocks:
+                return
+            title, lang = samples[document_id]
+            data = json.loads(Path(__file__).with_name("sample_blocks.json").read_text("utf-8"))
+            blocks = [ContentBlock.model_validate(item) for item in data[document_id]]
+            pages = max(b.page_number for b in blocks)
+            if not existing:
+                self.create_document(DocumentRecord(
+                    id=document_id, title=title, source_type="pdf", detected_language=lang,
+                    total_pages=pages, status="ready", cover_color="#1D4D4F",
+                ))
+            self.save_ingestion_result(
+                document_id, title=title, author=None, detected_language=lang,
+                total_pages=pages, blocks=blocks,
+            )
+
     def list_documents(self) -> list[DocumentSummary]:
         with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT * FROM documents ORDER BY created_at DESC").fetchall()
+            rows = conn.execute("SELECT * FROM documents WHERE id NOT IN ('sample_attention', 'sample_akshara_sanskrit') ORDER BY created_at DESC").fetchall()
             return [self._row_to_summary(row) for row in rows]
 
     def get_status(self, document_id: str) -> DocumentStatusResponse | None:

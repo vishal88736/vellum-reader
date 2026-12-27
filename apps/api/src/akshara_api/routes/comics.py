@@ -4,6 +4,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
 from schemas.comic import ComicJobResponse, ComicStyle, GenerateComicRequest
 from schemas.document import ContentBlock
@@ -31,9 +32,11 @@ def _run_comic_job(
     blocks: list[ContentBlock],
     style: ComicStyle,
     target_language: str,
-    max_panels: int,
+    max_panels: int | None,
 ) -> None:
     def on_progress(job_status, rendered, total, pct) -> None:
+        if job_status == "ready":
+            return  # Commit the final status and chapter together below.
         store.upsert_comic_job(
             document_id,
             chapter_index,
@@ -46,7 +49,9 @@ def _run_comic_job(
         )
 
     try:
+        doc = store.get_document_summary(document_id)
         chapter = pipeline.generate_chapter(
+            source_language=doc.detected_language if doc else None,
             document_id=document_id,
             document_title=document_title,
             chapter_index=chapter_index,
@@ -95,7 +100,7 @@ async def generate_comic_chapter(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="chapter_index must be >= 0.")
 
     store = _get_store(request)
-    pipeline = _get_comic_pipeline(request)
+    store.ensure_sample(document_id)
 
     doc = store.get_document_summary(document_id)
     if doc is None:
@@ -114,7 +119,7 @@ async def generate_comic_chapter(
         chapter_index,
         style=payload.style,
         target_language=payload.target_language,
-        total_panels=min(payload.max_panels, len(blocks)),
+        total_panels=0,
         rendered_panels=0,
         progress_percent=5,
     )
@@ -124,18 +129,7 @@ async def generate_comic_chapter(
             raise HTTPException(status_code=409, detail="Another comic style or language is being generated. Wait for it to finish.")
         return job
 
-    background_tasks.add_task(
-        _run_comic_job,
-        store,
-        pipeline,
-        document_id=document_id,
-        document_title=doc.title,
-        chapter_index=chapter_index,
-        blocks=blocks,
-        style=payload.style,
-        target_language=payload.target_language,
-        max_panels=payload.max_panels,
-    )
+    await request.app.state.jobs.submit(background_tasks, "comic", {"document_id": document_id, "chapter_index": chapter_index, "style": payload.style, "target_language": payload.target_language, "max_panels": payload.max_panels})
     return job
 
 
@@ -169,14 +163,18 @@ async def get_comic_panel_image(
     filename: str,
 ) -> FileResponse:
     safe_name = Path(filename).name
-    if safe_name != filename or ".." in filename:
+    if document_id in {".", ".."} or safe_name != filename or ".." in filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid panel filename.")
 
     panel_path = _get_comic_pipeline(request).find_panel_file(document_id, chapter_index, safe_name)
+    panel_path = panel_path or request.app.state.artifacts.find_panel(
+        document_id, chapter_index, safe_name
+    )
     if panel_path is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Panel image not found.")
 
-    return FileResponse(
+    return await run_in_threadpool(
+        request.app.state.artifacts.response,
         panel_path,
         media_type="image/webp",
         headers={"Cache-Control": "public, max-age=86400"},

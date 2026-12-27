@@ -31,6 +31,7 @@ import { LINE_HEIGHT_MULTIPLIERS, useAksharaStore } from "@/lib/store";
 interface ReflowViewProps {
   documentId: string;
   documentTitle: string;
+  totalChapters?: number;
   sourceLanguage: string;
   author?: string;
   blocks: ContentBlock[];
@@ -77,6 +78,7 @@ export function ReflowView({
   documentId,
   documentTitle,
   sourceLanguage,
+  totalChapters = 1,
   author,
   blocks,
   onChromeVisibilityChange,
@@ -150,7 +152,7 @@ export function ReflowView({
       blockId: blk.block_id,
       chapterIndex: blk.chapter_index,
       pageNumber: blk.page_number,
-      ratio: blocks.length > 0 ? Math.min(1, (idx + 1) / blocks.length) : 0,
+      ratio: blocks.length > 0 ? Math.min(1, (blk.chapter_index + (idx + 1) / blocks.length) / Math.max(1, totalChapters)) : 0,
     });
   };
 
