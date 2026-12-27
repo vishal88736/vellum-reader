@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 from pydantic import ValidationError
 
 from akshara_api.config import Settings
@@ -164,6 +165,8 @@ def test_comic_pipeline_renders_valid_webp_panels_for_all_styles(tmp_path: Path,
         filename = panel.image_url.rsplit("/", 1)[-1]
         webp_path = pipeline.find_panel_file("doc_c", 0, filename)
         assert webp_path is not None and webp_path.exists()
+        with Image.open(webp_path) as image:
+            assert image.size == ((432, 576) if style == "webtoon" else (768, 576))
         raw = webp_path.read_bytes()
         assert raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"
 

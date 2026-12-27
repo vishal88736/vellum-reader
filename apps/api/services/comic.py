@@ -601,7 +601,7 @@ class ProceduralEditorialImageGenerator:
 
         img = Image.new("RGB", (w, h), bg)
         draw = ImageDraw.Draw(img)
-        digest = hashlib.sha256(panel.panel_id.encode("utf-8")).digest()
+        digest = hashlib.sha256(f"{panel.panel_id}|{panel.scene_prompt}".encode()).digest()
         variant = digest[0] % 3
 
         if style == "editorial_ink":
@@ -611,10 +611,10 @@ class ProceduralEditorialImageGenerator:
                 draw.line([(x, 405), (x - 14, 422)], fill=(214, 204, 185), width=2)
             draw.line([(0, 390), (w, 390)], fill=ink, width=4)
         elif style == "webtoon":
-            # Soft layered sky/horizon bands
-            draw.rectangle([0, 0, w, 240], fill=(246, 240, 229))
-            draw.ellipse([520 - variant * 80, 44, 650 - variant * 80, 174], fill=gold, outline=ink, width=3)
-            draw.rectangle([0, 395, w, h], fill=(228, 221, 205))
+            # Keep the scene within the center portrait crop.
+            draw.rectangle([0, 0, w, 240], fill=(183, 219, 244))
+            draw.ellipse([438 - variant * 95, 44, 568 - variant * 95, 174], fill=gold, outline=ink, width=3)
+            draw.rectangle([0, 395, w, h], fill=(189, 178, 223))
             draw.line([(0, 395), (w, 395)], fill=ink, width=3)
         else:
             # Whiteboard grid dots
@@ -636,21 +636,32 @@ class ProceduralEditorialImageGenerator:
         # Central editorial scene geometry anchored to continuity bible entities
         # Left figure: Reader (consistent teal coat silhouette)
         rx = 210 if variant != 2 else 250
+        if style == "webtoon":
+            rx = 256
         ry = 300
         draw.rounded_rectangle([rx - 48, ry - 40, rx + 48, ry + 110], radius=24, fill=primary, outline=ink, width=5)
         draw.ellipse([rx - 30, ry - 102, rx + 30, ry - 42], fill=blush, outline=ink, width=5)
+        # Swept fringe, eye, smile and jacket collar give the reader a profile.
+        draw.pieslice((rx - 34, ry - 108, rx + 33, ry - 51), 153, 348, fill=ink)
+        draw.ellipse((rx + 10, ry - 76, rx + 16, ry - 68), fill=ink)
+        draw.arc((rx + 4, ry - 68, rx + 21, ry - 55), 20, 120, fill=ink, width=3)
+        draw.polygon([(rx - 34, ry - 41), (rx + 24, ry - 40), (rx - 2, ry - 17)], fill=gold)
         # Notebook prop held by Reader
         draw.rectangle([rx + 28, ry + 12, rx + 82, ry + 64], fill=surface, outline=ink, width=4)
         draw.line([(rx + 55, ry + 12), (rx + 55, ry + 64)], fill=secondary, width=3)
 
         # Right figure / motif: Guide (consistent terracotta scarf silhouette)
         gx = 540 if variant != 2 else 505
+        if style == "webtoon":
+            gx = 474
         gy = 304
         if variant == 1:
             # Knowledge node diagram centerpiece instead of duplicate figure
-            draw.rounded_rectangle([430, 145, 650, 345], radius=22, fill=surface, outline=ink, width=5)
-            draw.line([(468, 285), (535, 200), (610, 248)], fill=primary, width=6)
+            shift = -74 if style == "webtoon" else 0
+            draw.rounded_rectangle([430 + shift, 145, 650 + shift, 345], radius=22, fill=surface, outline=ink, width=5)
+            draw.line([(468 + shift, 285), (535 + shift, 200), (610 + shift, 248)], fill=primary, width=6)
             for nx, ny, col in [(468, 285, primary), (535, 200, gold), (610, 248, secondary)]:
+                nx += shift
                 draw.ellipse([nx - 18, ny - 18, nx + 18, ny + 18], fill=col, outline=ink, width=4)
         else:
             draw.rounded_rectangle([gx - 46, gy - 34, gx + 46, gy + 106], radius=24, fill=secondary, outline=ink, width=5)
@@ -676,6 +687,12 @@ class ProceduralEditorialImageGenerator:
             outline=ink,
             width=4,
         )
+
+        if style == "webtoon":
+            w = h * 3 // 4
+            left = (img.width - w) // 2
+            img = img.crop((left, 0, left + w, h))
+            draw = ImageDraw.Draw(img)
 
         # Crisp outer comic ink border
         border_w = 10 if style == "editorial_ink" else 7
