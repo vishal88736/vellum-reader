@@ -127,3 +127,48 @@ def test_voice_verbatim_podcast_and_grounded_ask_akshu(tmp_path: Path) -> None:
     # Missing document -> 404
     assert client.post("/v1/documents/missing/ask", json={"question": "hi"}).status_code == 404
     assert client.get("/v1/documents/missing/chapters/0/audio").status_code == 404
+
+
+def test_sample_narration_switch_translates_before_speech_and_reuses_track(tmp_path):
+    from services.voice import FallbackSynthTTSProvider
+
+    spoken = []
+
+    class TestSpeech(FallbackSynthTTSProvider):
+        provider_name = "test-speech"
+
+        def synthesize(self, text, *, language, **kwargs):
+            spoken.append((language, text))
+            return super().synthesize("ok", language=language, **kwargs)
+
+    class Translator:
+        async def translate_text(self, text, source_language, target_language):
+            assert source_language == "en"
+            return {"ta": "காலை வணக்கம்", "hi": "सुप्रभात"}[target_language]
+
+    app = create_app(
+        settings=Settings(storage_dir=tmp_path, akshara_provider_mode="mock"),
+        tts_provider=TestSpeech(),
+    )
+    app.state.voice_pipeline._translator = Translator()
+    url = "/v1/documents/sample_attention/chapters/0/audio"
+    with TestClient(app) as client:
+        for language, mode in [("ta", "verbatim"), ("hi", "podcast"), ("en", "verbatim")]:
+            spoken.clear()
+            options = {"language": language, "mode": mode}
+            assert client.post(url, json=options).status_code == 202
+            result = client.get(url, params=options).json()
+            assert result["status"] == "ready"
+            track = result["track"]
+            assert track["language"] == language
+            assert spoken == [(language, line["text"]) for line in track["alignment"]]
+            assert spoken[0][1] == {
+                "ta": "காலை வணக்கம்", "hi": "सुप्रभात", "en": "Attention, Reflow, and Retention",
+            }[language]
+            assert client.get(track["audio_url"]).content.startswith(b"RIFF")
+        spoken.clear()
+        cached = client.post(url, json={"language": "ta", "mode": "verbatim"}).json()
+        assert cached["status"] == "ready"
+        assert cached["track"]["language"] == "ta"
+        assert not spoken
+        assert not app.state.document_store.list_documents()

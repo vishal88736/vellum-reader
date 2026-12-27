@@ -20,6 +20,14 @@ Every reflowed paragraph, decoded formula, comic panel, translation, and spoken 
 
 ---
 
+## How Comify chooses scenes
+
+Select a chapter and press **Generate Comic**. In live mode the server sends the selected PDF pages to [Sarvam Doc AI](https://docs.sarvam.ai/doc-ai/parse/response-format). A page may include text from an adjacent chapter. Only passages matched to the selected chapter's reader IDs enter the storyboard. Indexed text covers unmatched passages, EPUBs, and other inputs.
+
+[EmbeddingGemma 2](https://docs.sarvam.ai/api/token-factory/models/embeddinggemma-2) embeds the chapter in batches. Adjacent cosine distances guide passage boundaries. Similar earlier passages flag possible callbacks. Sarvam reads short chapters directly and outlines long chapters in sections, then chooses scenes from the combined outline. Each panel includes a scene description, caption, optional dialogue, significance and source IDs. Select a panel to see why it matters and open the original text. IDs are checked programmatically, but interpretation is model-generated.
+
+Omit `max_panels` to let the story determine the length. An optional integer from 1 to 24 limits rendering costs. The server never renders more than 24 images per chapter. During analysis `total_panels` is zero. It becomes the planned count when drawing starts. Mock mode uses a deterministic preview. A fallback badge indicates degraded generation, for example when PDF parsing or embeddings were unavailable.
+
 ## 100% Sarvam AI Stack (Single `SARVAM_API_KEY`)
 
 Akshara runs **every AI capability on Sarvam AI using a single `SARVAM_API_KEY`** — zero requirement for external image, LLM, TTS, or STT vendor keys. All integrations live behind async `Protocol` interfaces in `apps/api/providers/` (`ProviderRegistry` in [router.py](apps/api/providers/router.py)), selected via `AKSHARA_PROVIDER_MODE=mock|live`.
@@ -29,12 +37,12 @@ Akshara runs **every AI capability on Sarvam AI using a single `SARVAM_API_KEY`*
 | **`sarvam-105b`** | `POST /v1/chat/completions` (`reasoning_effort: None`) | [sarvam.py](apps/api/providers/sarvam.py), [comic.py](apps/api/services/comic.py), [documents.py](apps/api/src/akshara_api/routes/documents.py) | Comic script planner, SVG fallback, and **Decode Formula** symbol explanations |
 | **`sarvam-105b-conversations`** | `POST /v1/chat/completions` (reasoning off) | [sarvam.py](apps/api/providers/sarvam.py), [voice.py](apps/api/services/voice.py) | Low-latency grounded **Ask Akshu** voice Q&A & Hinglish code-mixed chat |
 | **`sarvam-prism`** | `POST /v2/systemone` (`noul` decision gate) | [sarvam.py](apps/api/providers/sarvam.py), [comic.py](apps/api/services/comic.py) | Flags `is_twist_or_key_insight` badges on pivotal comic panels |
-| **`deepseekv4.1-flash-1017`** _(Token Factory)_ | `POST /v2/chat/completions` (`reasoning_effort: None`) | [sarvam_svg.py](apps/api/providers/sarvam_svg.py), [comic.py](apps/api/services/comic.py) | Generates sanitized flat-ink editorial SVG panels rasterized to WebP via `resvg-py` |
+| **`deepseekv4.1-flash-1017`** _(Token Factory)_ | `POST /v2/chat/completions` (`reasoning_effort: low`) | [sarvam_svg.py](apps/api/providers/sarvam_svg.py), [comic.py](apps/api/services/comic.py) | Generates sanitized flat-ink editorial SVG panels rasterized to WebP via `resvg-py` |
 | **`bulbul:v4-flash`** | `POST /text-to-speech` (persona speaker IDs) | [sarvam.py](apps/api/providers/sarvam.py), [voice.py](apps/api/services/voice.py) | Async narration (`verbatim`), 2-host `podcast`, English + Indic + Hinglish TTS |
 | **`saaras:v4`** | `POST /speech-to-text` (`mode="codemix"` / `"transcribe"`) | [sarvam.py](apps/api/providers/sarvam.py), [routes/voice.py](apps/api/src/akshara_api/routes/voice.py) | Live microphone capture in **Ask Akshu** across Indian languages and English |
 | **`sarvam-translate:v1`** | `POST /translate` | [sarvam.py](apps/api/providers/sarvam.py), [documents.py](apps/api/src/akshara_api/routes/documents.py) | Inline **Bilingual Tap-to-Translate** popover across Indic scripts and English |
-| **Sarvam Vision (`doc-ai`)** | `POST /doc-ai/v1/job/parse` (`output_format="json"`) | [sarvam.py](apps/api/providers/sarvam.py), [ocr.py](apps/api/services/ocr.py) | Multilingual OCR fallback for scanned PDFs and photographed pages |
-| **`embeddinggemma-2`** | `POST /v2/embeddings` (task prefixes, 768-d) | [sarvam.py](apps/api/providers/sarvam.py), [voice.py](apps/api/services/voice.py) | Document-scoped semantic retrieval (SQLite cosine default, optional `pgvector`) |
+| **Sarvam Vision (`doc-ai`)** | `POST /doc-ai/v1/job/parse` (`output_format="json"`) | [sarvam.py](apps/api/providers/sarvam.py), [ocr.py](apps/api/services/ocr.py) | PDF chapter parsing for Comify and OCR for scanned pages |
+| **`embeddinggemma-2`** | `POST /v2/embeddings` (task prefixes, 768-d) | [sarvam.py](apps/api/providers/sarvam.py), [voice.py](apps/api/services/voice.py) | Comify scene boundaries and callbacks, plus document-scoped semantic retrieval |
 
 Optional alternative providers (`flux`, `fal`, `gemini`, `groq`, `cartesia`, `elevenlabs`) remain available as opt-in env overrides in [router.py](apps/api/providers/router.py).
 

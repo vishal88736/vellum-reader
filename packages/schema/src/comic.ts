@@ -47,6 +47,7 @@ export const ComicPanelSchema = z
     panel_id: z.string().min(1).max(64),
     source_block_ids: z.array(z.string().min(1)).min(1),
     scene_prompt: z.string().min(1).max(1200),
+    significance: z.string().max(500).optional(),
     caption: z.string().min(1).max(500),
     dialogue: z.array(ComicDialogueLineSchema).default([]),
     is_twist_or_key_insight: z.boolean().default(false),
@@ -72,7 +73,7 @@ export const GenerateComicRequestSchema = z
   .object({
     style: ComicStyleSchema.default("editorial_ink"),
     target_language: z.string().min(2).max(16).default("en"),
-    max_panels: z.number().int().min(1).max(12).default(6),
+    max_panels: z.number().int().min(1).max(24).nullable().optional(),
   })
   .strict();
 export type GenerateComicRequest = z.infer<typeof GenerateComicRequestSchema>;

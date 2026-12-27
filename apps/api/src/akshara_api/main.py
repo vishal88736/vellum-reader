@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import fcntl
 import tempfile
 import sqlite3
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,6 +24,9 @@ from services.comic import (
 from services.ingest import DocumentIngestionPipeline
 from services.ocr import OCRAdapter, get_ocr_adapter
 from services.store import DocumentStore
+from services.artifacts import build_artifact_store
+from services.jobs import configure_jobs
+from services.monitoring import configure_monitoring
 from services.voice import DocumentRetriever, TTSProvider, VoicePipelineService, get_tts_provider
 
 logger = logging.getLogger(__name__)
@@ -38,6 +42,7 @@ def create_app(
     retriever: DocumentRetriever | None = None,
 ) -> FastAPI:
     cfg = settings or get_settings()
+    configure_monitoring(cfg)
     is_live = cfg.akshara_provider_mode == "live"
     registry = build_provider_registry(cfg)
 
@@ -50,13 +55,16 @@ def create_app(
                 fcntl.flock(process_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 raise RuntimeError("This storage directory already has an API process. Use one worker.") from exc
-            recovered = application.state.document_store.recover_interrupted_jobs()
-            if recovered:
-                logger.warning("Marked %s interrupted jobs as retryable failures", recovered)
             for warning in application.state.provider_registry.warnings:
                 logger.warning("Provider config warning: %s", warning)
-            yield
-
+            application.state.jobs.recover()
+            publisher = asyncio.create_task(application.state.jobs.run_pending())
+            try:
+                yield
+            finally:
+                publisher.cancel()
+                with suppress(asyncio.CancelledError):
+                    await publisher
 
     application = FastAPI(
         title=cfg.app_name,
@@ -71,6 +79,7 @@ def create_app(
     application.state.settings = cfg
     application.state.provider_registry = registry
     application.state.document_store = DocumentStore(storage_dir / "akshara.db")
+    application.state.artifacts = build_artifact_store(cfg)
     application.state.ingestion_pipeline = DocumentIngestionPipeline(
         storage_dir,
         ocr_adapter=ocr_adapter or get_ocr_adapter(ocr_provider=registry.ocr, is_live=is_live),
@@ -78,7 +87,10 @@ def create_app(
     )
     application.state.comic_pipeline = ComicGenerationPipeline(
         storage_dir,
-        script_planner=comic_planner or get_script_planner(llm_provider=registry.llm, is_live=is_live),
+        script_planner=comic_planner or get_script_planner(
+            llm_provider=registry.llm, embedding_provider=registry.embeddings, is_live=is_live,
+        ),
+        doc_ai=registry.ocr if is_live and hasattr(registry.ocr, "parse_document") else None,
         image_generator=comic_image_generator
         or get_comic_image_generator(image_provider=registry.image, is_live=is_live),
         insight_classifier=registry.llm if hasattr(registry.llm, "classify_key_insight") else None,
@@ -86,6 +98,7 @@ def create_app(
     )
     application.state.voice_pipeline = VoicePipelineService(
         storage_dir,
+        translator=registry.translator,
         tts_provider=tts_provider or get_tts_provider(tts_router=registry.tts_router, is_live=is_live),
         retriever=retriever,
         llm_provider=registry.llm,
@@ -122,6 +135,15 @@ def create_app(
             raise HTTPException(status_code=503, detail="Storage unavailable") from exc
         return {"status": "ready", "storage": "writable"}
 
+    @application.get("/v1/health/infrastructure", tags=["system"])
+    def infrastructure() -> dict:
+        return {
+            "artifacts": cfg.artifact_backend,
+            "jobs": cfg.job_backend,
+            "monitoring": "sentry" if cfg.sentry_dsn else "disabled",
+            "queue": application.state.jobs.status(),
+        }
+
     @application.get("/v1/health/providers", tags=["system"])
     async def health_providers() -> dict[str, object]:
         return application.state.provider_registry.health_summary()
@@ -129,6 +151,8 @@ def create_app(
     @application.get("/", tags=["system"])
     async def root() -> dict[str, str]:
         return {"service": cfg.app_name, "version": cfg.version, "health": "/health"}
+
+    application.state.jobs = configure_jobs(application)
 
     application.include_router(documents_router)
     application.include_router(comics_router)

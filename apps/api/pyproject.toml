@@ -24,6 +24,11 @@ dev = [
   "httpx>=0.28.0",
   "pytest>=8.3.0",
 ]
+cloud = [
+    "boto3>=1.35,<2",
+    "inngest>=0.5,<1",
+    "sentry-sdk>=2.20,<3",
+]
 
 [build-system]
 requires = ["hatchling>=1.25.0"]

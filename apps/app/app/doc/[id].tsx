@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   Platform,
   Pressable,
+  ScrollView,
   Text,
   useWindowDimensions,
   View,
@@ -25,7 +26,7 @@ import { VoiceStage } from "@/components/audio/VoiceStage";
 import { ComicView } from "@/components/comic/ComicView";
 import { ReflowView } from "@/components/reader/ReflowView";
 import { TypographySheet } from "@/components/reader/TypographySheet";
-import { SAMPLE_DOCUMENTS, fetchDocumentBlocks } from "@/lib/api";
+import { SAMPLE_DOCUMENTS, fetchDocumentBlocks, fetchDocuments, fetchDocumentStatus, isSampleDocument } from "@/lib/api";
 import { useAksharaStore, type ReaderMode } from "@/lib/store";
 import { getOfflineBlocks } from "@/services/offlineCache";
 
@@ -100,7 +101,18 @@ export default function UnifiedDocumentScreen() {
       total_blocks: 0,
     };
 
+  const savedChapter = useAksharaStore((s) => s.progressByDoc[documentId]?.chapterIndex);
+  const upsertDocument = useAksharaStore((s) => s.upsertDocument);
+  const [chapter, setChapter] = useState(savedChapter ?? doc.current_chapter);
+  const [chapterMenu, setChapterMenu] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [statusText, setStatusText] = useState("Opening book…");
   const blocks = blocksByDoc[documentId] ?? [];
+
+  useEffect(() => {
+    setChapter(useAksharaStore.getState().progressByDoc[documentId]?.chapterIndex ?? doc.current_chapter);
+    setChapterMenu(false);
+  }, [documentId]);
 
   useEffect(() => {
     setActiveDocId(documentId);
@@ -114,17 +126,48 @@ export default function UnifiedDocumentScreen() {
   useEffect(() => {
     let alive = true;
     setLoading(true);
+    setChromeVisible(true);
     setError(null);
-    fetchDocumentBlocks(documentId)
+    const load = async () => {
+      if (!isSampleDocument(documentId)) {
+        let status = await fetchDocumentStatus(documentId);
+        while (alive && status.status !== "ready") {
+          if (status.status === "failed") throw new Error(status.error || "Book processing failed.");
+          setStatusText(status.stage === "queued" ? "Waiting to process this book…" : `Preparing pages · ${status.progress_percent}%`);
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          if (!alive) return [];
+          status = await fetchDocumentStatus(documentId);
+        }
+        if (!alive) return [];
+        if (!documents.some((d) => d.id === documentId && d.status === "ready" && d.total_chapters === status.total_chapters)) {
+          const current = (await fetchDocuments()).find((d) => d.id === documentId);
+          if (current && alive) upsertDocument(current);
+        }
+      }
+      if (!alive) return [];
+      setStatusText(`Opening chapter ${chapter + 1}…`);
+      return fetchDocumentBlocks(documentId, chapter);
+    };
+    void load()
       .then((items) => {
         if (!alive) return;
+        if (!items.length) throw new Error("No readable text was found in this chapter.");
         setDocumentBlocks(documentId, items);
+        const state = useAksharaStore.getState();
+        const first = items[0];
+        if (first && state.progressByDoc[documentId]?.chapterIndex !== chapter) {
+          const total = state.documents.find((d) => d.id === documentId)?.total_chapters ?? 1;
+          state.updateProgress(documentId, {
+            blockId: first.block_id, chapterIndex: chapter, pageNumber: first.page_number,
+            ratio: chapter / Math.max(total, chapter + 1),
+          });
+        }
         if (items[0] && (!activeBlockId || !items.some((b) => b.block_id === activeBlockId))) {
           setActiveBlockId(items[0].block_id);
         }
       })
       .catch(async (err) => {
-        const cached = await getOfflineBlocks(documentId);
+        const cached = (await getOfflineBlocks(documentId))?.filter((b) => b.chapter_index === chapter);
         if (!alive) return;
         if (cached && cached.length > 0) {
           setDocumentBlocks(documentId, cached);
@@ -140,7 +183,7 @@ export default function UnifiedDocumentScreen() {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [documentId]);
+  }, [documentId, chapter, retry]);
 
   const isNight = typography.theme === "night";
   const pageBg =
@@ -189,12 +232,19 @@ export default function UnifiedDocumentScreen() {
               <ArrowLeftIcon size={17} color={ink} />
             </Pressable>
 
-            <View className="flex-row items-center gap-1" style={{ flexShrink: 0 }}>
+            <Pressable
+              className="flex-row items-center gap-1"
+              style={{ flexShrink: 0, paddingVertical: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel="Choose chapter"
+              disabled={doc.total_chapters <= 1}
+              onPress={() => setChapterMenu((visible) => !visible)}
+            >
               <Text style={{ fontFamily: sansFont, fontSize: 12.5, fontWeight: "600", color: ink }}>
                 {currentPage} / {Math.max(1, doc.total_pages)}
               </Text>
-              <ChevronDownIcon size={13} color={muted} />
-            </View>
+              {doc.total_chapters > 1 && <ChevronDownIcon size={13} color={muted} />}
+            </Pressable>
 
             <Text
               numberOfLines={1}
@@ -259,12 +309,38 @@ export default function UnifiedDocumentScreen() {
         </View>
       )}
 
+      {chromeVisible && doc.total_chapters > 1 && (
+        <View style={{ paddingHorizontal: 16, paddingBottom: 6 }}>
+          <View className="flex-row items-center justify-between">
+            <Pressable disabled={chapter === 0} onPress={() => setChapter(chapter - 1)} accessibilityRole="button">
+              <Text style={{ padding: 8, color: chapter === 0 ? muted : ink }}>‹ Previous</Text>
+            </Pressable>
+            <Pressable onPress={() => setChapterMenu(!chapterMenu)} accessibilityRole="button">
+              <Text style={{ fontWeight: "700", color: ink }}>Chapter {chapter + 1} of {doc.total_chapters} ▾</Text>
+            </Pressable>
+            <Pressable disabled={chapter + 1 >= doc.total_chapters} onPress={() => setChapter(chapter + 1)} accessibilityRole="button">
+              <Text style={{ padding: 8, color: chapter + 1 >= doc.total_chapters ? muted : ink }}>Next ›</Text>
+            </Pressable>
+          </View>
+          {chapterMenu && (
+            <ScrollView horizontal contentContainerStyle={{ gap: 6 }}>
+              {Array.from({ length: doc.total_chapters }, (_, i) => (
+                <Pressable key={i} accessibilityRole="button" accessibilityLabel={`Chapter ${i + 1}`}
+                  onPress={() => { setChapter(i); setChapterMenu(false); }}
+                  style={{ padding: 10, borderRadius: 10, backgroundColor: i === chapter ? colors.teal : subtlePill }}>
+                  <Text style={{ color: i === chapter ? colors.surface : ink }}>{i + 1}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          )}
+        </View>
+      )}
       {/* Main Content */}
       {loading ? (
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 14 }}>
           <AkshuMascot state="thinking" size={76} animated />
           <ActivityIndicator color={colors.teal} />
-          <Text style={{ fontFamily: sansFont, fontSize: 13, color: muted }}>Reflowing document…</Text>
+          <Text style={{ fontFamily: sansFont, fontSize: 13, color: muted }}>{statusText}</Text>
         </View>
       ) : error ? (
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 12 }}>
@@ -272,12 +348,16 @@ export default function UnifiedDocumentScreen() {
           <Text style={{ fontFamily: sansFont, fontSize: 14, color: colors.terracotta, textAlign: "center" }}>
             {error}
           </Text>
+          <Pressable accessibilityRole="button" onPress={() => setRetry((n) => n + 1)}>
+            <Text style={{ color: ink, padding: 12 }}>Try again</Text>
+          </Pressable>
         </View>
       ) : readerMode === "read" ? (
         <ReflowView
           documentId={documentId}
           documentTitle={doc.title}
           sourceLanguage={doc.detected_language}
+          totalChapters={doc.total_chapters}
           author={doc.author}
           blocks={blocks}
           onChromeVisibilityChange={setChromeVisible}
@@ -288,7 +368,7 @@ export default function UnifiedDocumentScreen() {
         <ComicView
           documentId={documentId}
           documentTitle={doc.title}
-          chapterIndex={0}
+          chapterIndex={chapter}
           blocks={blocks}
           onOpenBlockInReadMode={(blockId) => {
             setActiveBlockId(blockId);
@@ -299,7 +379,7 @@ export default function UnifiedDocumentScreen() {
         <VoiceStage
           documentId={documentId}
           documentTitle={doc.title}
-          chapterIndex={0}
+          chapterIndex={chapter}
           blocks={blocks}
           onCiteBlock={(blockId) => {
             setActiveBlockId(blockId);

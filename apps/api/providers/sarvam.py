@@ -3,10 +3,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
-import json
 import re
 import wave
-import zipfile
 from typing import AsyncIterator, TypeVar
 
 import httpx
@@ -103,6 +101,7 @@ class SarvamProvider:
                 headers={**self._headers(), "Content-Type": "application/json"},
                 json={
                     "model": "sarvam-105b",
+                    "max_tokens": 8192,
                     "reasoning_effort": None,
                     "messages": messages,
                 },
@@ -207,8 +206,8 @@ class SarvamProvider:
                 headers={**self._headers(), "Content-Type": "application/json"},
                 json={
                     "input": text[:2000],
-                    "source_language_code": self._to_bcp47(source_language),
-                    "target_language_code": self._to_bcp47(target_language, default="hi-IN"),
+                    "source_language_code": "sa-IN" if source_language == "sa" else self._to_bcp47(source_language),
+                    "target_language_code": "sa-IN" if target_language == "sa" else self._to_bcp47(target_language, default="hi-IN"),
                     "model": "sarvam-translate:v1",
                 },
             )
@@ -220,11 +219,18 @@ class SarvamProvider:
         image_bytes: bytes,
         hint_language: str | None = None,
     ) -> list[OCRPageBlock]:
-        files = [("file", ("page.png", image_bytes, "image/png"))]
-        data = {
-            "language": self._to_bcp47(hint_language, default="en-IN"),
-            "output_format": "json",
-        }
+        pages = await self.parse_document(image_bytes, "page.png", "image/png", hint_language)
+        return pages.get(1, [])
+
+    async def parse_document(
+        self, content: bytes, filename: str, mime_type: str, hint_language: str | None = None,
+    ) -> dict[int, list[OCRPageBlock]]:
+        files = [("file", (filename, content, mime_type))]
+        data = {"output_format": "json"}
+        if hint_language and hint_language != "und":
+            data["language"] = self._to_bcp47(hint_language)
+        if mime_type == "application/pdf":
+            data["digital_text"] = "true"
         async with httpx.AsyncClient(timeout=30.0, transport=self._transport) as client:
             start_resp = await client.post(
                 f"{self._base_url}/doc-ai/v1/job/parse",
@@ -253,39 +259,31 @@ class SarvamProvider:
             if status not in {"completed", "partially_completed"}:
                 raise RuntimeError(f"Sarvam Vision parse job {job_id} ended with status={status}")
 
-            dl_resp = await client.get(
-                f"{self._base_url}/doc-ai/v1/job/{job_id}/download-url",
-                headers=self._headers(),
+            result = await client.get(
+                f"{self._base_url}/doc-ai/v1/job/{job_id}/results", headers=self._headers()
             )
-            dl_resp.raise_for_status()
-            archive_resp = await client.get(dl_resp.json()["url"])
-            archive_resp.raise_for_status()
+            result.raise_for_status()
+            payload = result.json()
 
-        blocks: list[OCRPageBlock] = []
-        with zipfile.ZipFile(io.BytesIO(archive_resp.content)) as zf:
-            for name in sorted(zf.namelist()):
-                if not name.endswith(".json"):
+        pages = {}
+        tags = {"section-title": "heading", "title": "heading", "formula": "equation"}
+        document = (payload.get("documents") or [payload])[0]
+        for page in document.get("pages", []):
+            blocks = []
+            for item in sorted(page.get("blocks") or [], key=lambda x: x.get("reading_order") or 0):
+                text = (item.get("text") or "").strip()
+                if not text:
                     continue
-                payload = json.loads(zf.read(name).decode("utf-8"))
-                for item in payload.get("blocks") or payload.get("elements") or []:
-                    text = str(item.get("text") or "").strip()
-                    if not text:
-                        continue
-                    raw_bbox = item.get("bbox")
-                    bbox: tuple[float, float, float, float] | None = None
-                    if isinstance(raw_bbox, (list, tuple)) and len(raw_bbox) == 4:
-                        coords = [max(0.0, min(1.0, float(v))) for v in raw_bbox]
-                        if coords[0] <= coords[2] and coords[1] <= coords[3]:
-                            bbox = (coords[0], coords[1], coords[2], coords[3])
-                    blocks.append(
-                        OCRPageBlock(
-                            type=str(item.get("type") or "paragraph").lower(),
-                            text=text,
-                            bbox=bbox,
-                            confidence=float(item.get("confidence", 1.0)),
-                        )
-                    )
-        return blocks
+                tag = item.get("layout_tag") or "paragraph"
+                box = item.get("bbox_norm") or []
+                bbox = None
+                if len(box) == 4 and 0 <= box[0] <= box[2] <= 1 and 0 <= box[1] <= box[3] <= 1:
+                    bbox = tuple(box)
+                blocks.append(OCRPageBlock(
+                    type=tags.get(tag, tag), text=text, bbox=bbox, confidence=1.0,
+                ))
+            pages[int(page["page_num"])] = blocks
+        return pages
 
     async def synthesize_sentences(
         self,
@@ -381,4 +379,7 @@ class SarvamProvider:
                 json={"model": "embeddinggemma-2", "input": texts},
             )
             resp.raise_for_status()
-            return [list(item["embedding"]) for item in resp.json()["data"]]
+            items = sorted(resp.json()["data"], key=lambda item: item["index"])
+            if [item["index"] for item in items] != list(range(len(texts))):
+                raise ValueError("Incomplete embedding response")
+            return [list(item["embedding"]) for item in items]

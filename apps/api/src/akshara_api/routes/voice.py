@@ -6,6 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
 from providers.sarvam import SarvamProvider
 from schemas.voice import (
@@ -77,7 +78,9 @@ def _run_audio_job(
         )
 
     try:
+        doc = store.get_document_summary(document_id)
         track = voice.generate_chapter_audio(
+            source_language=doc.detected_language if doc else "en",
             document_id=document_id,
             document_title=document_title,
             chapter_index=chapter_index,
@@ -133,6 +136,7 @@ async def generate_chapter_audio(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="chapter_index must be >= 0.")
 
     store = _get_store(request)
+    store.ensure_sample(document_id)
     doc = store.get_document_summary(document_id)
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
@@ -145,6 +149,18 @@ async def generate_chapter_audio(
             detail=f"No content blocks found for chapter {chapter_index}.",
         )
 
+    # Only reuse localized tracks. Older URLs may contain source-language speech.
+    existing = store.get_audio_job(
+        document_id, chapter_index, mode=payload.mode,
+        language=payload.language, code_mix=payload.code_mix,
+    )
+    if existing and existing.status == "ready" and existing.track:
+        track = existing.track
+        path = _get_voice(request).audio_dir(document_id) / Path(track.audio_url).name
+        if (not track.fallback_used and track.provider != "fallback-synth"
+                and path.name.endswith("_localized.wav") and path.is_file()):
+            return existing
+
     job, started = store.start_audio_job(
         document_id,
         chapter_index,
@@ -156,18 +172,7 @@ async def generate_chapter_audio(
     if not started:
         return job
 
-    background_tasks.add_task(
-        _run_audio_job,
-        store,
-        _get_voice(request),
-        document_id=document_id,
-        document_title=doc.title,
-        chapter_index=chapter_index,
-        blocks=blocks,
-        mode=payload.mode,
-        language=payload.language,
-        code_mix=payload.code_mix,
-    )
+    await request.app.state.jobs.submit(background_tasks, "audio", {"document_id": document_id, "chapter_index": chapter_index, "mode": payload.mode, "language": payload.language, "code_mix": payload.code_mix})
     return job
 
 
@@ -231,14 +236,15 @@ async def get_audio_file(
     filename: str,
 ) -> FileResponse:
     safe_name = Path(filename).name
-    if safe_name != filename or ".." in filename:
+    if document_id in {".", ".."} or safe_name != filename or ".." in filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid audio filename.")
 
-    audio_path = _get_voice(request).resolve_audio_file(document_id, safe_name)
-    if audio_path is None:
+    audio_path = _get_voice(request).storage_dir / "documents" / document_id / "audio" / safe_name
+    if not request.app.state.artifacts.available(audio_path):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audio file not found.")
 
-    return FileResponse(
+    return await run_in_threadpool(
+        request.app.state.artifacts.response,
         audio_path,
         media_type="audio/wav",
         headers={"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=86400"},

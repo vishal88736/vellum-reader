@@ -59,6 +59,19 @@ class Settings(BaseSettings):
         populate_by_name=True,
     )
 
+    artifact_backend: Literal["local", "s3"] = Field(default="local", validation_alias="ARTIFACT_BACKEND")
+    s3_access_key_id: str | None = Field(default=None, validation_alias="AWS_ACCESS_KEY_ID", repr=False)
+    s3_secret_access_key: str | None = Field(default=None, validation_alias="AWS_SECRET_ACCESS_KEY", repr=False)
+    s3_session_token: str | None = Field(default=None, validation_alias="AWS_SESSION_TOKEN", repr=False)
+    s3_bucket: str | None = Field(default=None, validation_alias="S3_BUCKET")
+    s3_endpoint_url: str | None = Field(default=None, validation_alias="S3_ENDPOINT_URL")
+    s3_region: str = Field(default="us-east-1", validation_alias="S3_REGION")
+    s3_prefix: str = Field(default="vellum", validation_alias="S3_PREFIX")
+    job_backend: Literal["local", "inngest"] = Field(default="local", validation_alias="JOB_BACKEND")
+    inngest_event_key: str | None = Field(default=None, validation_alias="INNGEST_EVENT_KEY", repr=False)
+    inngest_signing_key: str | None = Field(default=None, validation_alias="INNGEST_SIGNING_KEY", repr=False)
+    sentry_dsn: str | None = Field(default=None, validation_alias="SENTRY_DSN", repr=False)
+
     # Core FastAPI service config
     app_name: str = "Akshara API"
     version: str = "0.1.0"

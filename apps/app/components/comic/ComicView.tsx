@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AkshuMascot } from "@akshara/akshu";
-import type { ComicChapter, ComicPanel, ComicStyle, ContentBlock } from "@akshara/schema";
+import type { ComicChapter, ComicJobResponse, ComicPanel, ComicStyle, ContentBlock } from "@akshara/schema";
 import { colors, fontFamilies, lineHeights } from "@akshara/tokens";
 import {
   Image,
@@ -240,45 +240,22 @@ export function ComicView({
   const border = isNight ? "#3A3832" : colors.ink;
 
   const runGeneration = useCallback(
-    async (chosenStyle: ComicStyle) => {
-      if (generating || blocks.length === 0) return;
+    async (chosenStyle: ComicStyle, pending?: ComicJobResponse) => {
+      if ((generating && !pending) || blocks.length === 0) return;
       const version = ++generationVersion.current;
       setError(null);
       setGenerating(true);
       setProofPanel(null);
-      setProgress({ rendered: 0, total: Math.min(6, Math.max(1, blocks.length)), percent: 15, status: "planning_script" });
-
-      if (isSampleDocument(documentId)) {
-        const built = buildSampleComicChapter({
-          documentId,
-          documentTitle,
-          chapterIndex,
-          blocks,
-          style: chosenStyle,
-          targetLanguage,
-        });
-        setProgress({ rendered: 0, total: built.panels.length, percent: 45, status: "rendering_panels" });
-        await new Promise((resolve) => setTimeout(resolve, 180));
-        if (version !== generationVersion.current) return;
-        setComic(built);
-        setProgress({
-          rendered: built.panels.length,
-          total: built.panels.length,
-          percent: 100,
-          status: "ready",
-        });
-        setGenerating(false);
-        return;
-      }
+      setProgress({ rendered: 0, total: 0, percent: 15, status: "planning_script" });
 
       try {
-        const started = await triggerComicGeneration({
+        const started = pending ?? await triggerComicGeneration({
           documentId,
           chapterIndex,
           style: chosenStyle,
           targetLanguage,
-          maxPanels: 6,
         });
+        if (version !== generationVersion.current) return;
         setProgress({
           rendered: started.rendered_panels,
           total: started.total_panels,
@@ -286,12 +263,18 @@ export function ComicView({
           status: started.status,
         });
 
-        for (let i = 0; i < 400; i += 1) {
+        let lastUpdate = started.updated_at;
+        let changedAt = Date.now();
+        while (Date.now() - changedAt < 15 * 60_000) {
           await new Promise((resolve) => setTimeout(resolve, 750));
           if (version !== generationVersion.current) return;
           const job = await fetchComicJob(documentId, chapterIndex);
           if (version !== generationVersion.current) return;
           if (!job) continue;
+          if (job.updated_at !== lastUpdate) {
+            lastUpdate = job.updated_at;
+            changedAt = Date.now();
+          }
           setProgress({
             rendered: job.rendered_panels,
             total: job.total_panels,
@@ -312,6 +295,12 @@ export function ComicView({
         setError("Comic generation timed out.");
       } catch {
         if (version !== generationVersion.current) return;
+        if (isSampleDocument(documentId)) {
+          const preview = buildSampleComicChapter({
+            documentId, documentTitle, chapterIndex, blocks, style: chosenStyle, targetLanguage,
+          });
+          setComic({ ...preview, fallback_used: true });
+        }
         setError("Could not reach comic generation. Check your connection and try again.");
       } finally {
         if (version === generationVersion.current) setGenerating(false);
@@ -320,10 +309,10 @@ export function ComicView({
     [blocks, chapterIndex, documentId, documentTitle, targetLanguage, generating],
   );
 
-  // Auto-load existing comic chapter or generate sample comic chapter on entry
+  // Reuse completed chapters only when the requested language matches.
   useEffect(() => {
     let alive = true;
-    generationVersion.current += 1;
+    const initialVersion = ++generationVersion.current;
     setComic(null);
     setGenerating(false);
     setError(null);
@@ -331,25 +320,16 @@ export function ComicView({
     panelOffsets.current = {};
     const bootstrap = async () => {
       if (blocks.length === 0) return;
-      if (isSampleDocument(documentId)) {
-        const built = buildSampleComicChapter({
-          documentId,
-          documentTitle,
-          chapterIndex,
-          blocks,
-          style,
-          targetLanguage,
-        });
-        if (alive) {
-          setComic(built);
-          setProgress({ rendered: built.panels.length, total: built.panels.length, percent: 100, status: "ready" });
-        }
-        return;
-      }
       try {
         const existing = await fetchComicJob(documentId, chapterIndex);
-        if (!alive) return;
-        if (existing?.status === "ready" && existing.comic) {
+        if (!alive || initialVersion !== generationVersion.current || !existing) return;
+        if (existing.status !== "ready" && existing.status !== "failed") {
+          setStyle(existing.style);
+          void runGeneration(existing.style, existing);
+          return;
+        }
+        if (existing.status === "failed") setError(existing.error || "Comic generation failed.");
+        if (existing.status === "ready" && existing.comic && existing.target_language === targetLanguage) {
           setComic(existing.comic);
           setStyle(existing.style);
           setProgress({
@@ -369,7 +349,7 @@ export function ComicView({
       generationVersion.current += 1;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [documentId, chapterIndex, blocks.length]);
+  }, [documentId, chapterIndex, blocks.length, targetLanguage]);
 
   // Sync scroll position & active panel from shared Zustand activeBlockId
   useEffect(() => {
@@ -469,6 +449,16 @@ export function ComicView({
       </View>
 
       <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+        {panel.significance ? (
+          <View style={{ gap: 6 }}>
+            <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: muted }}>
+              Why this moment matters
+            </Text>
+            <Text style={{ fontFamily: serifFont, fontSize: 16, lineHeight: 24, color: ink }}>
+              {panel.significance}
+            </Text>
+          </View>
+        ) : null}
         {proofBlocks.map((blk) => (
           <View
             key={blk.block_id}
@@ -632,7 +622,9 @@ export function ComicView({
                   {error
                     ? error
                     : generating
-                      ? `${progress.status.replace("_", " ")} · Panel ${progress.rendered}/${progress.total || "…"} (${progress.percent}%)`
+                      ? progress.status === "queued" ? "Waiting for a worker…"
+                        : progress.total === 0 ? "Analyzing the chapter and selecting key moments…"
+                        : `Drawing panel ${Math.min(progress.total, progress.rendered + 1)} of ${progress.total} · ${progress.percent}%`
                       : "Follow the chapter as an illustrated story. Select a panel to read its source."}
                 </Text>
                 {generating && (

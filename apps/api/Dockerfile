@@ -3,6 +3,7 @@
 FROM python:3.12-slim AS builder
 
 ARG INSTALL_PG=false
+ARG INSTALL_CLOUD=false
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy
@@ -23,6 +24,10 @@ RUN uv venv /app/.venv && \
       uv pip install --python /app/.venv/bin/python --no-cache ".[pg]"; \
     else \
       uv pip install --python /app/.venv/bin/python --no-cache "."; \
+    fi
+
+RUN if [ "$INSTALL_CLOUD" = "true" ]; then \
+      uv pip install --python /app/.venv/bin/python --no-cache ".[cloud]"; \
     fi
 
 FROM python:3.12-slim AS runtime

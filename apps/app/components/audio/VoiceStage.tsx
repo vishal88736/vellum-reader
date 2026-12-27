@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AkshuMascot } from "@akshara/akshu";
 import {
-  buildSampleChapterAudio,
   findActiveSentenceIndex,
   formatTimeMs,
   nextPlaybackSpeed,
@@ -97,6 +96,7 @@ export function VoiceStage({
   const [language, setLanguage] = useState<string>("en");
   const [codeMix, setCodeMix] = useState<boolean>(false);
   const [track, setTrack] = useState<ChapterAudioResponse | null>(null);
+  const [retry, setRetry] = useState(0);
   const [loadingTrack, setLoadingTrack] = useState(false);
   const [jobProgress, setJobProgress] = useState<{ status: AudioJobStatus; progress: number }>({
     status: "queued",
@@ -133,81 +133,54 @@ export function VoiceStage({
   const muted = isNight ? "#A8A295" : colors.mutedInk;
   const border = isNight ? "#3A3832" : "#DFD6C5";
 
-  const loadChapterTrack = useCallback(
-    async (nextMode: AudioMode, nextLang: string, nextMix: boolean) => {
-      if (blocks.length === 0) return;
-      setLoadingTrack(true);
-      setTrackError(null);
-      setJobProgress({ status: "queued", progress: 8 });
-      try {
-        let result: ChapterAudioResponse;
-        if (isSampleDocument(documentId) || isOffline) {
-          result = buildSampleChapterAudio({
-            documentId,
-            documentTitle,
-            chapterIndex,
-            blocks,
-            mode: nextMode,
-            language: nextLang,
-            codeMix: nextMix,
-          });
-          if (!isSampleDocument(documentId) && isOffline) {
-            result = { ...result, fallback_used: true };
-          }
-          setJobProgress({ status: "ready", progress: 100 });
-        } else {
-          try {
-            result = await generateChapterAudio({
-              documentId,
-              chapterIndex,
-              mode: nextMode,
-              language: nextLang,
-              codeMix: nextMix,
-              onProgress: (job) => {
-                setJobProgress({ status: job.status, progress: job.progress });
-              },
-            });
-          } catch (err) {
-            setTrackError(err instanceof Error ? err.message : "Audio backend unavailable.");
-            result = {
-              ...buildSampleChapterAudio({
-                documentId,
-                documentTitle,
-                chapterIndex,
-                blocks,
-                mode: nextMode,
-                language: nextLang,
-                codeMix: nextMix,
-              }),
-              fallback_used: true,
-            };
-            setJobProgress({ status: "ready", progress: 100 });
-          }
-        }
-        setTrack(result);
-        const resolvedUrl = result.audio_url.startsWith("sample://")
-          ? result.audio_url
-          : absoluteApiUrl(result.audio_url);
-        audio.loadTrack(
-          {
-            url: resolvedUrl,
-            title: `${documentTitle} (${nextMode === "podcast" ? "Podcast" : "Verbatim"})`,
-            artist: "Akshara",
-            durationMs: result.duration_ms,
-          },
-          false,
-        );
-      } finally {
-        setLoadingTrack(false);
-      }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [blocks, chapterIndex, documentId, documentTitle, isOffline],
-  );
-
   useEffect(() => {
-    void loadChapterTrack(mode, language, codeMix);
-  }, [codeMix, language, loadChapterTrack, mode]);
+    if (!blocks.length) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    audio.pause();
+    setTrack(null);
+    setMiniPlayer(null);
+    setLoadingTrack(true);
+    setTrackError(null);
+    setJobProgress({ status: "queued", progress: 0 });
+    const load = async () => {
+      try {
+        if (isOffline) throw new Error("Connect to the internet to load narration.");
+        const result = await generateChapterAudio({
+          documentId, chapterIndex, mode, language, codeMix, signal,
+          onProgress: (job) => {
+            if (!signal.aborted) setJobProgress({ status: job.status, progress: job.progress });
+          },
+        });
+        if (signal.aborted) return;
+        if (result.fallback_used || result.provider === "fallback-synth") {
+          throw new Error("Speech is unavailable for this track. Try again shortly.");
+        }
+        if (result.language !== language || result.mode !== mode || result.code_mix !== codeMix) {
+          throw new Error("The audio track does not match your selection. Please retry.");
+        }
+        audio.loadTrack({
+          url: absoluteApiUrl(result.audio_url),
+          title: `${documentTitle} (${mode === "podcast" ? "Podcast" : "Verbatim"})`,
+          artist: "Akshara",
+          durationMs: result.duration_ms,
+        }, false);
+        setTrack(result);
+      } catch (err) {
+        if (!signal.aborted) setTrackError(err instanceof Error ? err.message : "Audio unavailable.");
+      } finally {
+        if (!signal.aborted) setLoadingTrack(false);
+      }
+    };
+    // Avoid starting a paid synthesis for every tap when switching quickly.
+    const timer = setTimeout(() => void load(), 350);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+    // Playback state updates must not trigger a fresh synthesis.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blocks.length, chapterIndex, documentId, documentTitle, isOffline, language, mode, codeMix, retry]);
 
   // Cleanup any open Web microphone stream on unmount
   useEffect(() => {
@@ -247,7 +220,7 @@ export function VoiceStage({
   }, [activeBlockId, activeEntry, activeSentenceIdx, audio.isPlaying, setActiveBlockId]);
 
   useEffect(() => {
-    if (!track) return;
+    if (!track || track.language !== language || track.mode !== mode || track.code_mix !== codeMix) return;
     setMiniPlayer({
       documentId,
       documentTitle,
@@ -329,7 +302,7 @@ export function VoiceStage({
     if (!Rec) return false;
     try {
       const rec = new Rec();
-      rec.lang = language === "hi" ? "hi-IN" : "en-IN";
+      rec.lang = `${language}-IN`;
       rec.interimResults = false;
       setRecordingMic(true);
       setMicStatusNote("Offline browser dictation fallback");
@@ -590,6 +563,7 @@ export function VoiceStage({
                 Code-Mix
               </Text>
               <Switch
+                disabled={language !== "en" && language !== "hi"}
                 value={codeMix}
                 onValueChange={setCodeMix}
                 trackColor={{ false: "#C8C0B2", true: colors.terracotta }}
@@ -604,7 +578,12 @@ export function VoiceStage({
               return (
                 <Pressable
                   key={l.code}
-                  onPress={() => setLanguage(l.code)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => {
+                    if (l.code !== "en" && l.code !== "hi") setCodeMix(false);
+                    setLanguage(l.code);
+                  }}
                   style={{
                     paddingHorizontal: 10,
                     paddingVertical: 4,
@@ -653,7 +632,7 @@ export function VoiceStage({
           <View style={{ alignItems: "center", gap: 4, width: "100%" }}>
             <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "800", letterSpacing: 1.1, color: colors.terracotta }}>
               {loadingTrack
-                ? `${jobProgress.status.toUpperCase()} · ${jobProgress.progress}%`
+                ? `${language.toUpperCase()} · ${jobProgress.status.toUpperCase()} · ${jobProgress.progress}%`
                 : transcribingMic
                   ? "TRANSCRIBING WITH SAARAS V4…"
                   : thinking
@@ -688,7 +667,7 @@ export function VoiceStage({
 
             {trackError && (
               <Text style={{ fontFamily: sansFont, fontSize: 11, color: colors.terracotta, textAlign: "center" }}>
-                {trackError} (playing offline sample preview)
+                {trackError} <Text accessibilityRole="button" onPress={() => setRetry((n) => n + 1)}>Retry</Text>
               </Text>
             )}
           </View>
@@ -696,6 +675,7 @@ export function VoiceStage({
           {/* Scrubber */}
           <View style={{ width: "100%", gap: 2, overflow: "hidden" }}>
             <Slider
+              disabled={!track}
               minimumValue={0}
               maximumValue={Math.max(1000, audio.durationMs || track?.duration_ms || 1000)}
               value={Math.min(audio.positionMs, Math.max(1000, audio.durationMs || 1000))}
@@ -707,10 +687,10 @@ export function VoiceStage({
             />
             <View className="flex-row items-center justify-between">
               <Text style={{ fontFamily: sansFont, fontSize: 11, color: muted }}>
-                {formatTimeMs(audio.positionMs)}
+                {formatTimeMs(track ? audio.positionMs : 0)}
               </Text>
               <Text style={{ fontFamily: sansFont, fontSize: 11, color: muted }}>
-                {formatTimeMs(audio.durationMs || track?.duration_ms || 0)}
+                {formatTimeMs(track ? audio.durationMs || track.duration_ms : 0)}
               </Text>
             </View>
           </View>
@@ -747,7 +727,7 @@ export function VoiceStage({
 
             <Pressable
               onPress={audio.toggle}
-              disabled={loadingTrack}
+              disabled={loadingTrack || !track}
               style={{
                 width: 58,
                 height: 58,
