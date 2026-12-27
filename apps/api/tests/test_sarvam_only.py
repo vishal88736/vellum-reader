@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 from pathlib import Path
 
 import httpx
 import pytest
+from PIL import Image
 from pydantic import BaseModel
 
 from core.config import Settings
@@ -87,8 +89,8 @@ def test_sarvam_svg_renderer_uses_token_factory_and_falls_back_to_sarvam_105b() 
     assert out[:4] == b"RIFF" and out[8:12] == b"WEBP"
     assert calls[0]["path"] == "/v2/chat/completions"
     assert calls[0]["body"]["model"] == DEFAULT_COMIC_SVG_MODEL
-    assert calls[0]["body"]["reasoning_effort"] is None
-    assert calls[0]["body"]["max_tokens"] == 8192
+    assert calls[0]["body"]["reasoning_effort"] == "low"
+    assert calls[0]["body"]["max_tokens"] == 16384
 
     # Fallback to sarvam-105b when primary Token Factory model returns 404
     fb_models: list[str] = []
@@ -368,3 +370,33 @@ def test_ask_akshu_preserves_adjacent_single_letter_definition_block(tmp_path: P
     assert "ch01_p004" in captured_prompt
     assert ans.cited_block_ids == ["ch01_p004"]
     assert ans.fallback_used is False
+
+
+@pytest.mark.parametrize(
+    ("style", "ratio", "canvas", "size"),
+    [
+        ("webtoon", "3:4", "600 800", (1200, 1600)),
+        ("editorial_ink", "4:3", "800 600", (1600, 1200)),
+        ("whiteboard", "4:3", "800 600", (1600, 1200)),
+    ],
+)
+def test_comic_canvas_and_blank_retry(style, ratio, canvas, size):
+    calls = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append(body["model"])
+        assert f'viewBox="0 0 {canvas}"' in body["messages"][1]["content"]
+        # A valid drawing with no visible shapes must trigger the second model.
+        svg = (
+            '<svg><rect width="100%" height="100%" fill="white"/><circle r="0"/></svg>'
+            if len(calls) == 1 else _RICH_SVG
+        )
+        return httpx.Response(200, json={"choices": [{"message": {"content": svg}}]})
+
+    renderer = SarvamSVGComicRenderer("test", transport=httpx.MockTransport(handler))
+    result = asyncio.run(renderer.generate_panel("Sprouting seed", style, "chapter", ratio))
+    assert calls == [DEFAULT_COMIC_SVG_MODEL, "sarvam-105b"]
+    with Image.open(io.BytesIO(result)) as panel:
+        assert panel.size == size
+        assert panel.format == "WEBP"

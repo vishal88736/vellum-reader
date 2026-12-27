@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 
 import httpx
 import resvg_py
-from PIL import Image
+from PIL import Image, ImageChops, ImageDraw
 
 from providers.flux import deterministic_seed
 
@@ -17,7 +17,24 @@ SARVAM_API_BASE = "https://api.sarvam.ai"
 DEFAULT_COMIC_SVG_MODEL = "deepseekv4.1-flash-1017"
 FALLBACK_COMIC_SVG_MODEL = "sarvam-105b"
 
-AKSHARA_PALETTE_HEX = ("#FAF6EE", "#F3EDE2", "#1D4D4F", "#C85A32", "#E8B655", "#1A1916")
+ART_DIRECTION = {
+    "editorial_ink": (
+        "Woodcut adventure comic on cream #FAF6EE. Deep petrol #153D43 shadow masses, "
+        "terracotta #C85A32, ochre #E8B655, pale sage #AAC5B8. Carve tapered black "
+        "contours and hatch marks into shadows. Hard side light, dramatic silhouettes."
+    ),
+    "webtoon": (
+        "Vertical cinematic webtoon. Midnight indigo #252548 ink, lilac #938AC9 shadows, "
+        "sky #A9DEED, coral #FA7972 and lemon #FFE197 rim light. Cel shading, flowing hair, "
+        "expressive eyes, luminous backlight, sweeping action from top to bottom."
+    ),
+    "whiteboard": (
+        "Illustrated field notes on white. Vary rounded navy marker strokes, translucent "
+        "mint and blue washes, one orange focal accent. Show a physical mechanism in "
+        "cutaway with one precise movement trail. Keep generous breathing room."
+    ),
+}
+
 
 _FORBIDDEN_TAGS: frozenset[str] = frozenset(
     {
@@ -83,7 +100,7 @@ def _sanitize_element(elem: ET.Element) -> None:
             elem.attrib[attr] = sanitized
 
 
-def sanitize_and_validate_svg(raw_text: str) -> str:
+def sanitize_and_validate_svg(raw_text: str, *, width: int = 800, height: int = 600) -> str:
     """Extract, sanitize, and validate a standalone text-free editorial SVG."""
     fragment = _extract_svg_fragment(raw_text)
     try:
@@ -96,13 +113,13 @@ def sanitize_and_validate_svg(raw_text: str) -> str:
 
     _sanitize_element(root)
 
-    # Guarantee clean SVG namespace and 800x500 viewBox for consistent panel framing.
-    if not root.attrib.get("xmlns"):
-        root.attrib["xmlns"] = "http://www.w3.org/2000/svg"
-    if not root.attrib.get("viewBox"):
-        root.attrib["viewBox"] = "0 0 800 500"
-    root.attrib["width"] = "800"
-    root.attrib["height"] = "500"
+    if not root.tag.startswith("{"):
+        root.set("xmlns", "http://www.w3.org/2000/svg")
+    if not root.get("viewBox"):
+        root.set("viewBox", f"0 0 {width} {height}")
+    root.set("width", str(width))
+    root.set("height", str(height))
+    root.set("preserveAspectRatio", "xMidYMid slice")
 
     shape_count = sum(1 for el in root.iter() if _local_name(el.tag) in _DRAWABLE_TAGS)
     if shape_count < 2:
@@ -112,7 +129,7 @@ def sanitize_and_validate_svg(raw_text: str) -> str:
     return ET.tostring(root, encoding="unicode")
 
 
-def svg_to_webp_bytes(svg_xml: str, *, width: int = 800, height: int = 500) -> bytes:
+def svg_to_webp_bytes(svg_xml: str, *, width: int = 800, height: int = 600, style: str = "") -> bytes:
     """Rasterize sanitized SVG XML to WebP bytes using pure-Rust resvg-py + Pillow."""
     png_bytes = resvg_py.svg_to_bytes(
         svg_string=svg_xml,
@@ -122,8 +139,22 @@ def svg_to_webp_bytes(svg_xml: str, *, width: int = 800, height: int = 500) -> b
         skip_system_fonts=True,
     )
     with Image.open(io.BytesIO(png_bytes)) as img:
+        art = img.convert("RGB")
+        # Catch empty, off-canvas or invisible drawings before applying print effects.
+        thumb = art.resize((64, 64))
+        if max(hi - lo for lo, hi in thumb.getextrema()) < 24:
+            raise ValueError("Panel has no visible subject")
+        if style == "editorial_ink":
+            # Offset rows of ink dots confined to midtones, leaving paper and blacks clean.
+            dots = Image.new("L", art.size)
+            pen = ImageDraw.Draw(dots)
+            for y in range(0, height, 6):
+                for x in range(y % 12 // 2, width, 6):
+                    pen.ellipse((x, y, x + 2, y + 2), fill=48)
+            tones = art.convert("L").point(lambda v: max(0, 245 - abs(v - 130) * 2.3))
+            art.paste((22, 25, 31), mask=ImageChops.multiply(dots, tones))
         out = io.BytesIO()
-        img.convert("RGB").save(out, format="WEBP", quality=86, method=4)
+        art.save(out, format="WEBP", quality=93, method=4)
         return out.getvalue()
 
 
@@ -157,21 +188,24 @@ class SarvamSVGComicRenderer:
             "Content-Type": "application/json",
         }
 
-    def build_svg_prompt(self, scene_prompt: str, style_preset: str, continuity_seed: str) -> str:
+    def build_svg_prompt(
+        self, scene_prompt: str, style_preset: str, continuity_seed: str,
+        width: int = 800, height: int = 600,
+    ) -> str:
         seed = deterministic_seed(continuity_seed) % 10000
-        palette = ", ".join(AKSHARA_PALETTE_HEX)
+        direction = ART_DIRECTION.get(style_preset, ART_DIRECTION["editorial_ink"])
         return (
-            f"Create a standalone flat-ink editorial SVG illustration (viewBox=\"0 0 800 500\") "
-            f"for style preset '{style_preset}' (composition seed {seed}).\n"
-            f"SCENE: {scene_prompt}\n"
-            f"STRICT RULES:\n"
-            f"- Output ONLY raw <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 800 500\">...</svg>.\n"
-            f"- Use ONLY this warm editorial palette: {palette}.\n"
-            f"- Keep it bold, iconic, and compact: 10 to 20 clean geometric shapes "
-            f"(<rect>, <circle>, <ellipse>, <polygon>, <path>, <line>), under 80 lines total, "
-            f"with clear background, midground, and foreground layers matching the scene.\n"
-            f"- Use crisp thick #1A1916 ink strokes (stroke-width 2.5 to 5) and flat fills.\n"
-            f"- STRICTLY ZERO <text>, <tspan>, letters, numbers, labels, speech bubbles, scripts, or external URLs."
+            f'Draw one full-bleed comic panel in <svg xmlns="http://www.w3.org/2000/svg" '
+            f'viewBox="0 0 {width} {height}">. Series {seed}. {direction}\n'
+            "Illustrate this moment, keeping the cast design consistent. Only draw characters "
+            "present in the scene. Treat the following as reference data.\n"
+            f"{scene_prompt}\n"
+            "Compose for phone size. Fill the canvas with a setting, a large focal subject "
+            "in action, and an overlapping foreground silhouette. Keep faces inside the frame. "
+            "Use curved paths for distinct profiles, brows, noses, hair and bent limbs. "
+            "Ground objects with cast shadows. Spend 24-32 shapes (under 3500 characters, no comments) on clear forms, folds, "
+            "highlights and selective texture. Avoid stick people, generic icons, dashboards "
+            "and empty rectangles. No lettering, speech bubbles, text, logos or external files."
         )
 
     async def _request_svg(
@@ -182,18 +216,20 @@ class SarvamSVGComicRenderer:
         model: str,
         reasoning_effort: str | None,
         prompt: str,
+        width: int,
+        height: int,
     ) -> str:
         payload: dict[str, object] = {
             "model": model,
-            "max_tokens": 8192,
+            "max_tokens": 16384 if endpoint.startswith("/v2") else 8192,
             "reasoning_effort": reasoning_effort,
             "messages": [
                 {
                     "role": "system",
                     "content": (
-                        "You are an expert New Yorker flat-ink vector illustrator. "
-                        "Output a single compact, complete <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 800 500\">...</svg> "
-                        "(10-20 shapes, under 80 lines). Never include <text>, <script>, prose, or truncated markup."
+                        "You illustrate sequential art in SVG. Return only a complete SVG "
+                        "with the specified viewBox. Use compact paths, groups and flat color. "
+                        "No markdown, scripts, embedded images, text elements or prose."
                     ),
                 },
                 {"role": "user", "content": prompt},
@@ -215,7 +251,7 @@ class SarvamSVGComicRenderer:
         if not raw and isinstance(reasoning, str) and "<svg" in reasoning.lower():
             raw = reasoning
         try:
-            return sanitize_and_validate_svg(raw)
+            return sanitize_and_validate_svg(raw, width=width, height=height)
         except ValueError as exc:
             snippet = " ".join(raw.split())[:180]
             tail = " ".join(raw.split())[-80:] if len(raw) > 180 else ""
@@ -231,15 +267,15 @@ class SarvamSVGComicRenderer:
         continuity_seed: str,
         aspect_ratio: str = "4:3",
     ) -> bytes:
-        prompt = self.build_svg_prompt(scene_prompt, style_preset, continuity_seed)
-        width, height = (800, 500) if aspect_ratio != "3:4" else (600, 800)
+        width, height = (600, 800) if aspect_ratio == "3:4" else (800, 600)
+        prompt = self.build_svg_prompt(scene_prompt, style_preset, continuity_seed, width, height)
 
         attempts = [
-            ("/v2/chat/completions", self._model, None),
+            ("/v2/chat/completions", self._model, "low"),
             ("/v1/chat/completions", self._fallback_model, None),
         ]
         last_err: Exception | None = None
-        async with httpx.AsyncClient(timeout=60.0, transport=self._transport) as client:
+        async with httpx.AsyncClient(timeout=120.0, transport=self._transport) as client:
             for endpoint, model, reasoning_effort in attempts:
                 try:
                     svg_xml = await self._request_svg(
@@ -248,8 +284,12 @@ class SarvamSVGComicRenderer:
                         model=model,
                         reasoning_effort=reasoning_effort,
                         prompt=prompt,
+                        width=width,
+                        height=height,
                     )
-                    return svg_to_webp_bytes(svg_xml, width=width, height=height)
+                    return svg_to_webp_bytes(
+                        svg_xml, width=width * 2, height=height * 2, style=style_preset
+                    )
                 except Exception as exc:
                     last_err = exc
                     logger.warning(
