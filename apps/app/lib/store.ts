@@ -15,11 +15,13 @@ export type ReaderMode = "read" | "comic" | "listen";
 export type ReaderTheme = "parchment" | "light" | "night";
 export type ReaderFontFamily = "serif" | "sans" | "indic";
 export type LineHeightMode = "cozy" | "indic" | "airy";
+export type ReaderColumnWidth = "narrow" | "balanced" | "wide";
 
 export interface TypographySettings {
-  fontSize: number; // 15..26
+  fontSize: number; // 14..28
   lineHeightMode: LineHeightMode;
   fontFamily: ReaderFontFamily;
+  columnWidth: ReaderColumnWidth;
   focusBeam: boolean;
   theme: ReaderTheme;
 }
@@ -406,6 +408,7 @@ export const useAksharaStore = create<AksharaState>()(
         fontSize: 18,
         lineHeightMode: "indic",
         fontFamily: "serif",
+        columnWidth: "balanced",
         focusBeam: false,
         theme: "parchment",
       },

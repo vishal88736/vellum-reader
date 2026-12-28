@@ -550,39 +550,6 @@ export default function LibraryTabScreen() {
                         {cached ? " · Cached offline" : ""}
                       </Text>
                     </View>
-
-                    {/* Mode Badges */}
-                    <View className="flex-row flex-wrap items-center gap-2">
-                      {(
-                        [
-                          { label: "Reflow", mode: "read" },
-                          { label: "Comic", mode: "comic" },
-                          { label: "Audio", mode: "listen" },
-                        ] as const
-                      ).map((badge) => (
-                        <Pressable
-                          key={badge.mode}
-                          onPress={() => openDocument(doc, badge.mode, art)}
-                          style={{
-                            paddingHorizontal: 11,
-                            paddingVertical: 5,
-                            borderRadius: 999,
-                            backgroundColor: badge.mode === "read" ? "#E5ECE8" : "#F3EDE2",
-                          }}
-                        >
-                          <Text
-                            style={{
-                              fontFamily: sansFont,
-                              fontSize: 11,
-                              fontWeight: "700",
-                              color: badge.mode === "read" ? colors.teal : colors.ink,
-                            }}
-                          >
-                            {badge.label}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
                   </View>
                 );
               })}

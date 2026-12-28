@@ -1,10 +1,10 @@
-import Slider from "@react-native-community/slider";
 import { colors, fontFamilies } from "@akshara/tokens";
-import { Modal, Platform, Pressable, Switch, Text, View } from "react-native";
+import { Modal, Platform, Pressable, Switch, Text, useWindowDimensions, View } from "react-native";
 import { CloseIcon } from "@/components/Icons";
 import {
   useAksharaStore,
   type LineHeightMode,
+  type ReaderColumnWidth,
   type ReaderFontFamily,
   type ReaderTheme,
 } from "@/lib/store";
@@ -32,22 +32,40 @@ const FONT_OPTIONS: Array<{ id: ReaderFontFamily; label: string }> = [
   { id: "indic", label: "Indic" },
 ];
 
+const BASE_FONT_SIZE = 18;
+const MIN_FONT_SIZE = 14;
+const MAX_FONT_SIZE = 28;
+
+const COLUMN_WIDTH_OPTIONS: Array<{ id: ReaderColumnWidth; label: string; sub: string }> = [
+  { id: "narrow", label: "Narrow", sub: "560px" },
+  { id: "balanced", label: "Balanced", sub: "680px" },
+  { id: "wide", label: "Wide", sub: "840px" },
+];
+
 const THEME_OPTIONS: Array<{ id: ReaderTheme; label: string; bg: string; ink: string }> = [
-  { id: "parchment", label: "Parchment", bg: colors.parchment, ink: colors.ink },
-  { id: "light", label: "Pure Light", bg: colors.surface, ink: colors.ink },
-  { id: "night", label: "Ink Night", bg: colors.nightBg, ink: colors.nightInk },
+  { id: "light", label: "Light", bg: "#FFFFFF", ink: "#141413" },
+  { id: "parchment", label: "Warm Cream", bg: colors.parchment, ink: colors.ink },
+  { id: "night", label: "Dark", bg: "#111110", ink: "#F2EFE9" },
 ];
 
 export function TypographySheet({ visible, onClose }: TypographySheetProps) {
+  const { width } = useWindowDimensions();
+  const isWide = width >= 768;
   const typography = useAksharaStore((s) => s.typography);
   const updateTypography = useAksharaStore((s) => s.updateTypography);
 
   const isNight = typography.theme === "night";
-  const sheetBg = isNight ? colors.nightSurface : colors.surface;
-  const textColor = isNight ? colors.nightInk : colors.ink;
-  const mutedColor = isNight ? "#A8A295" : colors.mutedInk;
-  const borderColor = isNight ? "#33312C" : "#DED5C5";
-  const chipBg = isNight ? colors.nightBg : colors.cardBg;
+  const sheetBg = isNight ? "#1A1A18" : colors.surface;
+  const textColor = isNight ? "#F2EFE9" : "#141413";
+  const mutedColor = isNight ? "#B2ADA2" : colors.mutedInk;
+  const borderColor = isNight ? "#33332E" : "#DED5C5";
+  const chipBg = isNight ? "#242421" : colors.cardBg;
+  const columnWidth = typography.columnWidth ?? "balanced";
+  const scalePercent = Math.round((typography.fontSize / BASE_FONT_SIZE) * 100);
+  const adjustFontSize = (delta: number) => {
+    const next = Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, Math.round(typography.fontSize + delta)));
+    updateTypography({ fontSize: next });
+  };
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -115,30 +133,75 @@ export function TypographySheet({ visible, onClose }: TypographySheetProps) {
             </Pressable>
           </View>
 
-          {/* Font size slider 15px..26px */}
-          <View style={{ gap: 6 }}>
+          {/* Text scale A- / A+ with live % readout */}
+          <View style={{ gap: 8 }}>
             <View className="flex-row items-center justify-between">
               <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: textColor }}>
-                Font Size
+                Text Size
               </Text>
-              <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: colors.teal }}>
-                {Math.round(typography.fontSize)}px
+              <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: isNight ? colors.gold : colors.teal }}>
+                {scalePercent}% · {Math.round(typography.fontSize)}px
               </Text>
             </View>
-            <View className="flex-row items-center gap-3">
-              <Text style={{ fontFamily: sansFont, fontSize: 12, color: mutedColor }}>15</Text>
-              <Slider
-                minimumValue={15}
-                maximumValue={26}
-                step={1}
-                value={typography.fontSize}
-                onValueChange={(value) => updateTypography({ fontSize: value })}
-                minimumTrackTintColor={colors.teal}
-                maximumTrackTintColor={isNight ? "#4A473E" : "#CFC6B5"}
-                thumbTintColor={colors.terracotta}
-                style={{ flex: 1, height: 34 }}
-              />
-              <Text style={{ fontFamily: sansFont, fontSize: 14, fontWeight: "700", color: mutedColor }}>26</Text>
+            <View className="flex-row items-center gap-2">
+              <Pressable
+                onPress={() => adjustFontSize(-2)}
+                disabled={typography.fontSize <= MIN_FONT_SIZE}
+                accessibilityRole="button"
+                accessibilityLabel="Decrease text size"
+                style={{
+                  flex: 1,
+                  paddingVertical: 10,
+                  borderRadius: 12,
+                  backgroundColor: chipBg,
+                  borderWidth: 1,
+                  borderColor,
+                  alignItems: "center",
+                  opacity: typography.fontSize <= MIN_FONT_SIZE ? 0.45 : 1,
+                }}
+              >
+                <Text style={{ fontFamily: sansFont, fontSize: 14, fontWeight: "700", color: textColor }}>
+                  A−
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => updateTypography({ fontSize: BASE_FONT_SIZE })}
+                accessibilityRole="button"
+                accessibilityLabel="Reset text size to 100 percent"
+                style={{
+                  paddingHorizontal: 14,
+                  paddingVertical: 10,
+                  borderRadius: 12,
+                  backgroundColor: scalePercent === 100 ? colors.teal : chipBg,
+                  borderWidth: 1,
+                  borderColor: scalePercent === 100 ? colors.teal : borderColor,
+                  alignItems: "center",
+                }}
+              >
+                <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: scalePercent === 100 ? colors.surface : textColor }}>
+                  100%
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => adjustFontSize(2)}
+                disabled={typography.fontSize >= MAX_FONT_SIZE}
+                accessibilityRole="button"
+                accessibilityLabel="Increase text size"
+                style={{
+                  flex: 1,
+                  paddingVertical: 10,
+                  borderRadius: 12,
+                  backgroundColor: chipBg,
+                  borderWidth: 1,
+                  borderColor,
+                  alignItems: "center",
+                  opacity: typography.fontSize >= MAX_FONT_SIZE ? 0.45 : 1,
+                }}
+              >
+                <Text style={{ fontFamily: sansFont, fontSize: 17, fontWeight: "700", color: textColor }}>
+                  A+
+                </Text>
+              </Pressable>
             </View>
           </View>
 
@@ -254,6 +317,57 @@ export function TypographySheet({ visible, onClose }: TypographySheetProps) {
               thumbColor={colors.surface}
             />
           </View>
+
+          {/* Column width (web / wide screens) */}
+          {isWide && (
+            <View style={{ gap: 8 }}>
+              <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: textColor }}>
+                Column Width
+              </Text>
+              <View className="flex-row gap-2">
+                {COLUMN_WIDTH_OPTIONS.map((opt) => {
+                  const active = columnWidth === opt.id;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      onPress={() => updateTypography({ columnWidth: opt.id })}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 10,
+                        borderRadius: 12,
+                        backgroundColor: active ? colors.teal : chipBg,
+                        borderWidth: 1,
+                        borderColor: active ? colors.teal : borderColor,
+                        alignItems: "center",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontFamily: sansFont,
+                          fontSize: 13,
+                          fontWeight: "700",
+                          color: active ? colors.surface : textColor,
+                        }}
+                      >
+                        {opt.label}
+                      </Text>
+                      <Text
+                        style={{
+                          fontFamily: sansFont,
+                          fontSize: 11,
+                          color: active ? "#DCE8E7" : mutedColor,
+                        }}
+                      >
+                        {opt.sub}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          )}
 
           {/* Theme switcher */}
           <View style={{ gap: 8 }}>

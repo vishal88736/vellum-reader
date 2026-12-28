@@ -14,13 +14,11 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
-  ArrowLeftIcon,
   BookOpenIcon,
-  BookmarkIcon,
   ChevronDownIcon,
   ComicPanelsIcon,
   HeadphonesIcon,
-  MoreHorizontalIcon,
+  SearchIcon,
 } from "@/components/Icons";
 import { VoiceStage } from "@/components/audio/VoiceStage";
 import { ComicView } from "@/components/comic/ComicView";
@@ -80,6 +78,7 @@ export default function UnifiedDocumentScreen() {
   const [chromeVisible, setChromeVisible] = useState(true);
   const [aaOpen, setAaOpen] = useState(false);
   const [peekOpen, setPeekOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
 
   const doc =
     documents.find((d) => d.id === documentId) ??
@@ -119,6 +118,9 @@ export default function UnifiedDocumentScreen() {
     recordActivity("read", { docTitle: doc.title });
     if (modeParam === "read" || modeParam === "comic" || modeParam === "listen") {
       setReaderMode(modeParam);
+    } else {
+      // Opening a book without an explicit mode always lands straight in calm prose.
+      setReaderMode("read");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentId, modeParam, setActiveDocId, setReaderMode]);
@@ -188,91 +190,94 @@ export default function UnifiedDocumentScreen() {
   const isNight = typography.theme === "night";
   const pageBg =
     typography.theme === "night"
-      ? colors.nightBg
+      ? "#111110"
       : typography.theme === "light"
-        ? colors.surface
+        ? "#FFFFFF"
         : colors.parchment;
-  const ink = isNight ? colors.nightInk : colors.ink;
-  const muted = isNight ? "#A8A295" : colors.mutedInk;
-  const pillBg = isNight ? "rgba(31, 30, 27, 0.86)" : "rgba(255, 253, 249, 0.88)";
-  const subtlePill = isNight ? "#2A2823" : "#ECE6DA";
-  const border = isNight ? "rgba(234,228,215,0.1)" : "rgba(26,25,22,0.08)";
+  const ink = isNight ? "#F2EFE9" : "#141413";
+  const muted = isNight ? "#B2ADA2" : colors.mutedInk;
+  const pillBg = isNight ? "rgba(26, 26, 24, 0.94)" : typography.theme === "light" ? "rgba(255, 255, 255, 0.94)" : "rgba(255, 253, 249, 0.94)";
+  const subtlePill = isNight ? "#242421" : typography.theme === "light" ? "#F0EEEA" : "#ECE6DA";
+  const border = isNight ? "rgba(242,239,233,0.14)" : "rgba(20,20,19,0.1)";
 
-  const activeBlock = blocks.find((b) => b.block_id === activeBlockId) ?? blocks[0] ?? null;
-  const currentPage = activeBlock?.page_number ?? doc.current_page ?? 1;
+  const activeIdx = Math.max(0, blocks.findIndex((b) => b.block_id === activeBlockId));
+  const remainingWords = blocks
+    .slice(activeIdx)
+    .reduce((sum, blk) => sum + blk.text.trim().split(/\s+/).filter(Boolean).length, 0);
+  const minutesLeft = Math.max(1, Math.ceil(remainingWords / 220));
+  const showFullPdfLabel = width >= 520;
 
   return (
     <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: pageBg }}>
-      {/* Minimalist Top Chrome matching screenshot 19-46-55 / 19-46-59 */}
+      {/* Minimalist Omaread-style Top Chrome: "< Library" + compact title + optional PDF toggle */}
       {chromeVisible && (
         <View
           className="flex-row items-center justify-between gap-2"
           style={{
             paddingHorizontal: isWide ? 24 : 14,
-            paddingTop: 6,
+            paddingTop: 8,
             paddingBottom: 8,
             backgroundColor: pageBg,
+            borderBottomWidth: 1,
+            borderBottomColor: border,
           }}
         >
-          {/* Left: Back chevron + page indicator + truncated title */}
           <View className="flex-row items-center gap-2" style={{ flex: 1, minWidth: 0 }}>
             <Pressable
-              onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
+              onPress={() => router.replace("/reader")}
               accessibilityRole="button"
-              accessibilityLabel="Back to Today"
+              accessibilityLabel="Back to Library"
               style={{
-                width: 34,
-                height: 34,
-                borderRadius: 17,
+                paddingHorizontal: 10,
+                height: 32,
+                borderRadius: 999,
                 backgroundColor: subtlePill,
                 alignItems: "center",
                 justifyContent: "center",
+                flexShrink: 0,
               }}
             >
-              <ArrowLeftIcon size={17} color={ink} />
+              <Text style={{ fontFamily: sansFont, fontSize: 12.5, fontWeight: "700", color: ink }}>
+                ‹ Library
+              </Text>
             </Pressable>
 
             <Pressable
               className="flex-row items-center gap-1"
-              style={{ flexShrink: 0, paddingVertical: 8 }}
+              style={{ flex: 1, minWidth: 0, paddingVertical: 4 }}
               accessibilityRole="button"
               accessibilityLabel="Choose chapter"
               disabled={doc.total_chapters <= 1}
               onPress={() => setChapterMenu((visible) => !visible)}
             >
-              <Text style={{ fontFamily: sansFont, fontSize: 12.5, fontWeight: "600", color: ink }}>
-                {currentPage} / {Math.max(1, doc.total_pages)}
+              <Text
+                numberOfLines={1}
+                style={{
+                  flexShrink: 1,
+                  fontFamily: sansFont,
+                  fontSize: 13,
+                  fontWeight: "600",
+                  color: muted,
+                  minWidth: 0,
+                }}
+              >
+                {doc.title}
               </Text>
               {doc.total_chapters > 1 && <ChevronDownIcon size={13} color={muted} />}
             </Pressable>
-
-            <Text
-              numberOfLines={1}
-              style={{
-                flex: 1,
-                fontFamily: sansFont,
-                fontSize: 12.5,
-                fontWeight: "500",
-                color: muted,
-                minWidth: 0,
-              }}
-            >
-              {doc.title}
-            </Text>
           </View>
 
-          {/* Right: PDF/Text toggle pill + overflow (...) */}
           <View className="flex-row items-center gap-1.5" style={{ flexShrink: 0 }}>
             {readerMode === "read" && (
               <Pressable
                 onPress={() => setPeekOpen((p) => !p)}
                 accessibilityRole="button"
-                accessibilityLabel={peekOpen ? "Switch to reflow text" : "Peek original PDF page"}
+                accessibilityLabel={peekOpen ? "Switch to reflow text" : "Original PDF"}
                 style={{
-                  paddingHorizontal: 12,
+                  paddingHorizontal: 11,
                   height: 32,
-                  borderRadius: 16,
-                  backgroundColor: peekOpen ? colors.ink : subtlePill,
+                  borderRadius: 999,
+                  backgroundColor: peekOpen ? ink : subtlePill,
                   alignItems: "center",
                   justifyContent: "center",
                 }}
@@ -280,31 +285,37 @@ export default function UnifiedDocumentScreen() {
                 <Text
                   style={{
                     fontFamily: sansFont,
-                    fontSize: 12,
+                    fontSize: 11.5,
                     fontWeight: "700",
-                    color: peekOpen ? colors.surface : colors.teal,
+                    color: peekOpen ? pageBg : isNight ? colors.gold : colors.teal,
                   }}
                 >
-                  {peekOpen ? "Text" : "PDF"}
+                  {peekOpen ? "Reflow" : showFullPdfLabel ? "Original PDF" : "PDF"}
                 </Text>
               </Pressable>
             )}
-
-            <Pressable
-              onPress={() => setAaOpen(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Typography and theme settings"
-              style={{
-                width: 32,
-                height: 32,
-                borderRadius: 16,
-                backgroundColor: subtlePill,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <MoreHorizontalIcon size={18} color={ink} />
-            </Pressable>
+            {readerMode !== "read" && (
+              <Pressable
+                onPress={() => setReaderMode("read")}
+                accessibilityRole="button"
+                accessibilityLabel="Back to reading prose"
+                style={{
+                  paddingHorizontal: 11,
+                  height: 32,
+                  borderRadius: 999,
+                  backgroundColor: subtlePill,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexDirection: "row",
+                  gap: 4,
+                }}
+              >
+                <BookOpenIcon size={13} color={ink} />
+                <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "700", color: ink }}>
+                  Read
+                </Text>
+              </Pressable>
+            )}
           </View>
         </View>
       )}
@@ -363,6 +374,8 @@ export default function UnifiedDocumentScreen() {
           onChromeVisibilityChange={setChromeVisible}
           peekOpen={peekOpen}
           onPeekOpenChange={setPeekOpen}
+          searchOpen={searchOpen}
+          onSearchOpenChange={setSearchOpen}
         />
       ) : readerMode === "comic" ? (
         <ComicView
@@ -388,54 +401,81 @@ export default function UnifiedDocumentScreen() {
         />
       )}
 
-      {/* Floating Frosted 5-Icon Bottom Reader Toolbar matching screenshot 19-46-55 */}
+      {/* Quiet Bottom Status Row + Slim Dock (flex footer so prose never collides behind it) */}
       <SafeAreaView
         edges={["bottom"]}
-        pointerEvents="box-none"
         style={{
-          position: "absolute",
-          left: 0,
-          right: 0,
-          bottom: 0,
+          backgroundColor: pageBg,
+          borderTopWidth: 1,
+          borderTopColor: border,
           alignItems: "center",
-          paddingHorizontal: 18,
-          paddingBottom: isWide ? 16 : 8,
+          paddingHorizontal: 14,
+          paddingTop: 6,
+          paddingBottom: isWide ? 10 : 8,
+          gap: 6,
         }}
       >
+        <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "600", color: muted }}>
+          Ch. {chapter + 1} · ~{minutesLeft} min left
+        </Text>
+
         <View
           className="flex-row items-center justify-between"
           style={[
             {
               width: "100%",
-              maxWidth: 420,
+              maxWidth: 400,
               backgroundColor: pillBg,
               borderRadius: 999,
-              paddingHorizontal: 8,
-              paddingVertical: 6,
+              paddingHorizontal: 6,
+              paddingVertical: 5,
               borderWidth: 1,
               borderColor: border,
+              gap: 4,
             },
             TOOLBAR_SHADOW,
           ]}
         >
+          <Pressable
+            onPress={() => {
+              if (readerMode !== "read") setReaderMode("read");
+              setSearchOpen(true);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Search document"
+            style={{
+              flex: 1,
+              height: 38,
+              borderRadius: 19,
+              alignItems: "center",
+              justifyContent: "center",
+              flexDirection: "row",
+              gap: 5,
+            }}
+          >
+            <SearchIcon size={15} color={ink} strokeWidth={1.9} />
+            <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "600", color: ink }}>
+              Search
+            </Text>
+          </Pressable>
+
           {(
             [
-              { id: "read" as ReaderMode, label: "Read", Icon: BookOpenIcon },
+              { id: "listen" as ReaderMode, label: "Podcast", Icon: HeadphonesIcon },
               { id: "comic" as ReaderMode, label: "Comic", Icon: ComicPanelsIcon },
-              { id: "listen" as ReaderMode, label: "Listen", Icon: HeadphonesIcon },
             ] as const
           ).map(({ id: modeId, label, Icon }) => {
             const active = readerMode === modeId;
             return (
               <Pressable
                 key={modeId}
-                onPress={() => setReaderMode(modeId)}
+                onPress={() => setReaderMode(active ? "read" : modeId)}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
                 style={{
                   flex: 1,
-                  height: 40,
-                  borderRadius: 20,
+                  height: 38,
+                  borderRadius: 19,
                   backgroundColor: active
                     ? isNight
                       ? "rgba(232,182,85,0.22)"
@@ -448,7 +488,7 @@ export default function UnifiedDocumentScreen() {
                 }}
               >
                 <Icon
-                  size={17}
+                  size={15}
                   color={active ? (isNight ? colors.gold : colors.teal) : ink}
                   strokeWidth={active ? 2.15 : 1.75}
                 />
@@ -456,7 +496,7 @@ export default function UnifiedDocumentScreen() {
                   style={{
                     fontFamily: sansFont,
                     fontSize: 11.5,
-                    fontWeight: active ? "700" : "500",
+                    fontWeight: active ? "700" : "600",
                     color: active ? (isNight ? colors.gold : colors.teal) : ink,
                   }}
                 >
@@ -469,33 +509,19 @@ export default function UnifiedDocumentScreen() {
           <Pressable
             onPress={() => setAaOpen(true)}
             accessibilityRole="button"
-            accessibilityLabel="Typography settings"
+            accessibilityLabel="Typography and theme controls"
             style={{
-              width: 44,
-              height: 40,
-              borderRadius: 20,
+              width: 48,
+              height: 38,
+              borderRadius: 19,
               alignItems: "center",
               justifyContent: "center",
+              backgroundColor: subtlePill,
             }}
           >
-            <Text style={{ fontFamily: serifFont, fontSize: 15, fontWeight: "700", color: ink }}>
+            <Text style={{ fontFamily: serifFont, fontSize: 14, fontWeight: "700", color: ink }}>
               AA
             </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => router.push("/vault")}
-            accessibilityRole="button"
-            accessibilityLabel="Open Vocabulary Vault"
-            style={{
-              width: 42,
-              height: 40,
-              borderRadius: 20,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <BookmarkIcon size={17} color={ink} strokeWidth={1.75} />
           </Pressable>
         </View>
       </SafeAreaView>

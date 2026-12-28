@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ContentBlock } from "@akshara/schema";
 import { colors, fontFamilies } from "@akshara/tokens";
 import {
@@ -7,6 +7,7 @@ import {
   Pressable,
   ScrollView,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
   type NativeScrollEvent,
@@ -14,8 +15,7 @@ import {
   type ScrollViewInstance,
 } from "react-native";
 import { FallbackChip } from "@/components/FallbackChip";
-import { ExpandIcon, EyeIcon, GlobeIcon, SparkleIcon } from "@/components/Icons";
-import { EditorialCoverArt } from "@/components/EditorialArt";
+import { CloseIcon, ExpandIcon, EyeIcon, GlobeIcon, SearchIcon, SparkleIcon } from "@/components/Icons";
 import { MilestoneSheet, type MilestoneData } from "@/components/MilestoneSheet";
 import { computeMemoryRestoredPercent } from "@akshara/schema";
 import { DecodeFormulaSheet } from "@/components/reader/DecodeFormulaSheet";
@@ -26,7 +26,13 @@ import {
 } from "@/components/reader/MediaLightboxModal";
 import { OriginalPagePeek } from "@/components/reader/OriginalPagePeek";
 import { TranslatePopover, type SelectionTarget } from "@/components/reader/TranslatePopover";
-import { LINE_HEIGHT_MULTIPLIERS, useAksharaStore } from "@/lib/store";
+import { LINE_HEIGHT_MULTIPLIERS, useAksharaStore, type ReaderColumnWidth } from "@/lib/store";
+
+const COLUMN_MAX_WIDTH: Record<ReaderColumnWidth, number> = {
+  narrow: 560,
+  balanced: 680,
+  wide: 840,
+};
 
 interface ReflowViewProps {
   documentId: string;
@@ -38,6 +44,8 @@ interface ReflowViewProps {
   onChromeVisibilityChange?: (visible: boolean) => void;
   peekOpen: boolean;
   onPeekOpenChange: (open: boolean) => void;
+  searchOpen?: boolean;
+  onSearchOpenChange?: (open: boolean) => void;
 }
 
 const monoFont = Platform.select({
@@ -84,6 +92,8 @@ export function ReflowView({
   onChromeVisibilityChange,
   peekOpen,
   onPeekOpenChange,
+  searchOpen = false,
+  onSearchOpenChange,
 }: ReflowViewProps) {
   const { width } = useWindowDimensions();
   const isWide = width >= 768;
@@ -105,27 +115,36 @@ export function ReflowView({
   const [translateTarget, setTranslateTarget] = useState<SelectionTarget | null>(null);
   const [drawerTab, setDrawerTab] = useState<"peek" | "translate">("peek");
   const [milestone, setMilestone] = useState<MilestoneData | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
   const incrementStreak = useAksharaStore((s) => s.incrementStreak);
 
   const scrollRef = useRef<ScrollViewInstance>(null);
   const blockOffsets = useRef<Record<string, number>>({});
   const lastScrollY = useRef(0);
+  const skipAutoScrollRef = useRef(false);
 
   const isNight = typography.theme === "night";
   const pageBg =
     typography.theme === "night"
-      ? colors.nightBg
+      ? "#111110"
       : typography.theme === "light"
-        ? colors.surface
+        ? "#FFFFFF"
         : colors.parchment;
-  const surfaceBg = isNight ? colors.nightSurface : colors.surface;
-  const cardBg = isNight ? "#262420" : colors.cardBg;
-  const ink = isNight ? colors.nightInk : colors.ink;
-  const muted = isNight ? "#A8A295" : colors.mutedInk;
-  const border = isNight ? "#33312C" : "#DFD6C5";
+  const surfaceBg = isNight ? "#1A1A18" : typography.theme === "light" ? "#FAFAFA" : colors.surface;
+  const cardBg = isNight ? "#22221F" : typography.theme === "light" ? "#F4F2EE" : colors.cardBg;
+  const ink = isNight ? "#F2EFE9" : "#141413";
+  const muted = isNight ? "#B2ADA2" : colors.mutedInk;
+  const border = isNight ? "#33332E" : "#DFD6C5";
 
   const bodyFont = resolveFontFamily(typography.fontFamily);
   const lineMult = LINE_HEIGHT_MULTIPLIERS[typography.lineHeightMode];
+  const columnMaxWidth = COLUMN_MAX_WIDTH[typography.columnWidth ?? "balanced"];
+
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return blocks.slice(0, 12);
+    return blocks.filter((b) => b.text.toLowerCase().includes(q));
+  }, [blocks, searchQuery]);
 
   // Auto-select first block if none active
   useEffect(() => {
@@ -134,9 +153,13 @@ export function ReflowView({
     }
   }, [activeBlockId, blocks, setActiveBlockId]);
 
-  // Scroll to active block when entering Read mode or switching blocks from Peek / Vault
+  // Scroll to active block only on external jumps (Search / Peek / mode switch), never on inline taps.
   useEffect(() => {
     if (!activeBlockId) return;
+    if (skipAutoScrollRef.current) {
+      skipAutoScrollRef.current = false;
+      return;
+    }
     const y = blockOffsets.current[activeBlockId];
     if (typeof y === "number" && scrollRef.current) {
       scrollRef.current.scrollTo({ y: Math.max(0, y - 36), animated: true });
@@ -146,7 +169,8 @@ export function ReflowView({
   const activeBlock = blocks.find((b) => b.block_id === activeBlockId) ?? blocks[0] ?? null;
   const drawerVisible = isWide && (peekOpen || translateTarget !== null);
 
-  const handleSelectBlock = (blk: ContentBlock, idx: number) => {
+  const handleSelectBlock = (blk: ContentBlock, idx: number, preserveScroll = false) => {
+    if (preserveScroll) skipAutoScrollRef.current = true;
     setActiveBlockId(blk.block_id);
     updateProgress(documentId, {
       blockId: blk.block_id,
@@ -224,68 +248,51 @@ export function ReflowView({
         ref={scrollRef}
         onScroll={handleScroll}
         scrollEventThrottle={32}
-        style={{ flex: 1 }}
+        style={{ flex: 1, minWidth: 0 }}
         contentContainerStyle={{
-          paddingHorizontal: isWide ? 44 : 22,
-          paddingTop: 12,
-          paddingBottom: 128,
+          paddingHorizontal: isWide ? 44 : 20,
+          paddingTop: isWide ? 24 : 14,
+          paddingBottom: 48,
           alignItems: "center",
         }}
       >
-        <View style={{ width: "100%", maxWidth: isWide ? 660 : "100%", gap: 20 }}>
-          {/* Editorial Hero Artwork + Centered Title Header matching uploaded screenshots */}
-          <View style={{ alignItems: "center", gap: 14, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: border }}>
-            <EditorialCoverArt
-              variant={sourceLanguage === "sa" || sourceLanguage === "hi" ? "sunrise_book" : "cells"}
-              width="100%"
-              height={isWide ? 210 : 176}
-              borderRadius={20}
-            />
-            <View style={{ alignItems: "center", gap: 6, paddingHorizontal: 8 }}>
-              <Text
-                style={{
-                  fontFamily: sansFont,
-                  fontSize: 11.5,
-                  fontWeight: "600",
-                  color: muted,
-                  letterSpacing: 0.8,
-                  textTransform: "uppercase",
-                }}
-              >
-                {sourceLanguage === "sa" ? "Sanskrit Digest" : "Akshara Editorial"}
+        <View style={{ width: "100%", maxWidth: isWide ? columnMaxWidth : "100%", gap: 20 }}>
+          {/* Calm Omaread-style opening header — straight into prose */}
+          <View style={{ gap: 6, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: border }}>
+            <Text
+              style={{
+                fontFamily: sansFont,
+                fontSize: 11,
+                fontWeight: "700",
+                color: muted,
+                letterSpacing: 0.9,
+                textTransform: "uppercase",
+              }}
+            >
+              {sourceLanguage === "sa" ? "Sanskrit Edition" : "Reflow Edition"}
+            </Text>
+            <Text
+              style={{
+                fontFamily: bodyFont,
+                fontSize: Math.round(typography.fontSize * (isWide ? 1.55 : 1.4)),
+                lineHeight: Math.round(typography.fontSize * (isWide ? 1.55 : 1.4) * 1.24),
+                fontWeight: "700",
+                color: ink,
+                letterSpacing: -0.4,
+              }}
+            >
+              {documentTitle}
+            </Text>
+            {author ? (
+              <Text style={{ fontFamily: sansFont, fontSize: 13, color: muted }}>
+                {author}
               </Text>
-              <Text
-                style={{
-                  fontFamily: bodyFont,
-                  fontSize: Math.round(typography.fontSize * (isWide ? 1.7 : 1.5)),
-                  lineHeight: Math.round(typography.fontSize * (isWide ? 1.7 : 1.5) * 1.24),
-                  fontWeight: "600",
-                  color: ink,
-                  textAlign: "center",
-                  letterSpacing: -0.5,
-                }}
-              >
-                {documentTitle}
-              </Text>
-              {author ? (
-                <Text
-                  style={{
-                    fontFamily: bodyFont,
-                    fontSize: 14,
-                    color: muted,
-                    textAlign: "center",
-                    marginTop: 2,
-                  }}
-                >
-                  {author}
-                </Text>
-              ) : null}
-              {fallbackUsed && (
-                <View style={{ marginTop: 4 }}>
-                  <FallbackChip isNight={isNight} />
-                </View>
-              )}
-            </View>
+            ) : null}
+            {fallbackUsed && (
+              <View style={{ marginTop: 4 }}>
+                <FallbackChip isNight={isNight} />
+              </View>
+            )}
           </View>
           {blocks.map((blk, idx) => {
             const isActive = activeBlock?.block_id === blk.block_id;
@@ -375,55 +382,86 @@ export function ReflowView({
                 {blk.type === "equation" && (
                   <Pressable
                     onPress={() => {
-                      handleSelectBlock(blk, idx);
-                      setFormulaTarget({
-                        blockId: blk.block_id,
-                        equation: blk.text,
-                        context: `${prevText} ${nextText}`,
-                      });
+                      handleSelectBlock(blk, idx, true);
+                      setLightboxBlock(blk);
                     }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Zoom equation ${blk.block_id}`}
                     style={{
+                      width: "100%",
                       backgroundColor: cardBg,
                       borderRadius: 16,
                       borderWidth: 1,
                       borderColor: isActive ? colors.gold : border,
-                      padding: 20,
-                      alignItems: "center",
-                      gap: 10,
+                      padding: 18,
+                      gap: 12,
                     }}
                   >
-                    <Text
-                      style={{
-                        fontFamily: monoFont,
-                        fontSize: Math.max(16, typography.fontSize + 1),
-                        fontWeight: "700",
-                        color: ink,
-                      }}
-                    >
-                      {blk.text}
-                    </Text>
-                    <View
-                      className="flex-row items-center gap-1.5"
-                      style={{
-                        paddingHorizontal: 10,
-                        paddingVertical: 4,
-                        borderRadius: 999,
-                        backgroundColor: surfaceBg,
-                        borderWidth: 1,
-                        borderColor: border,
-                      }}
-                    >
-                      <SparkleIcon size={12} color={colors.terracotta} />
-                      <Text
+                    <View className="flex-row items-center justify-between">
+                      <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: muted, letterSpacing: 0.9 }}>
+                        EQUATION · {blk.block_id}
+                      </Text>
+                      <View className="flex-row items-center gap-1">
+                        <ExpandIcon size={13} color={isNight ? colors.gold : colors.teal} />
+                        <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: isNight ? colors.gold : colors.teal }}>
+                          Zoom
+                        </Text>
+                      </View>
+                    </View>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, justifyContent: "center" }}>
+                      <Pressable
+                        onPress={() => {
+                          handleSelectBlock(blk, idx, true);
+                          setLightboxBlock(blk);
+                        }}
+                        style={{ paddingVertical: 4, paddingHorizontal: 6 }}
+                      >
+                        <Text
+                          style={{
+                            fontFamily: monoFont,
+                            fontSize: Math.max(15, typography.fontSize),
+                            fontWeight: "700",
+                            color: ink,
+                            textAlign: "center",
+                          }}
+                        >
+                          {blk.text}
+                        </Text>
+                      </Pressable>
+                    </ScrollView>
+                    <View className="flex-row items-center justify-center">
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          handleSelectBlock(blk, idx, true);
+                          setFormulaTarget({
+                            blockId: blk.block_id,
+                            equation: blk.text,
+                            context: `${prevText} ${nextText}`,
+                          });
+                        }}
+                        className="flex-row items-center gap-1.5"
                         style={{
-                          fontFamily: sansFont,
-                          fontSize: 11,
-                          fontWeight: "700",
-                          color: colors.terracotta,
+                          paddingHorizontal: 10,
+                          paddingVertical: 5,
+                          borderRadius: 999,
+                          backgroundColor: surfaceBg,
+                          borderWidth: 1,
+                          borderColor: border,
                         }}
                       >
-                        Tap to Decode Formula
-                      </Text>
+                        <SparkleIcon size={12} color={colors.terracotta} />
+                        <Text
+                          style={{
+                            fontFamily: sansFont,
+                            fontSize: 11,
+                            fontWeight: "700",
+                            color: colors.terracotta,
+                          }}
+                        >
+                          Decode Symbols
+                        </Text>
+                      </Pressable>
                     </View>
                   </Pressable>
                 )}
@@ -431,10 +469,13 @@ export function ReflowView({
                 {blk.type === "table" && (
                   <Pressable
                     onPress={() => {
-                      handleSelectBlock(blk, idx);
+                      handleSelectBlock(blk, idx, true);
                       setLightboxBlock(blk);
                     }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Zoom table ${blk.block_id}`}
                     style={{
+                      width: "100%",
                       backgroundColor: surfaceBg,
                       borderRadius: 16,
                       borderWidth: 1,
@@ -448,23 +489,34 @@ export function ReflowView({
                         TABLE · {blk.block_id}
                       </Text>
                       <View className="flex-row items-center gap-1">
-                        <ExpandIcon size={13} color={colors.teal} />
-                        <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: colors.teal }}>
-                          Expand
+                        <ExpandIcon size={13} color={isNight ? colors.gold : colors.teal} />
+                        <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: isNight ? colors.gold : colors.teal }}>
+                          Zoom
                         </Text>
                       </View>
                     </View>
-                    <MediaTableGrid markdown={blk.text} isNight={isNight} compact />
+                    <MediaTableGrid
+                      markdown={blk.text}
+                      isNight={isNight}
+                      compact
+                      onPress={() => {
+                        handleSelectBlock(blk, idx, true);
+                        setLightboxBlock(blk);
+                      }}
+                    />
                   </Pressable>
                 )}
 
                 {blk.type === "figure" && (
                   <Pressable
                     onPress={() => {
-                      handleSelectBlock(blk, idx);
+                      handleSelectBlock(blk, idx, true);
                       setLightboxBlock(blk);
                     }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Zoom figure ${blk.block_id}`}
                     style={{
+                      width: "100%",
                       backgroundColor: surfaceBg,
                       borderRadius: 16,
                       borderWidth: 1,
@@ -473,13 +525,21 @@ export function ReflowView({
                       gap: 8,
                     }}
                   >
-                    <FigurePreviewArt block={blk} height={150} />
-                    <View className="flex-row items-center justify-between gap-2">
-                      <Text style={{ flex: 1, fontFamily: sansFont, fontSize: 12, color: muted }}>
-                        {blk.text}
+                    <View className="flex-row items-center justify-between">
+                      <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: muted, letterSpacing: 0.9 }}>
+                        FIGURE · {blk.block_id}
                       </Text>
-                      <ExpandIcon size={14} color={colors.teal} />
+                      <View className="flex-row items-center gap-1">
+                        <ExpandIcon size={13} color={isNight ? colors.gold : colors.teal} />
+                        <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: isNight ? colors.gold : colors.teal }}>
+                          Zoom
+                        </Text>
+                      </View>
                     </View>
+                    <FigurePreviewArt block={blk} height={150} />
+                    <Text style={{ fontFamily: sansFont, fontSize: 12, color: muted }}>
+                      {blk.text}
+                    </Text>
                   </Pressable>
                 )}
 
@@ -708,8 +768,114 @@ export function ReflowView({
         onClose={() => setFormulaTarget(null)}
       />
 
-      {/* Zoomable Full-Screen Table / Figure Lightbox */}
-      <MediaLightboxModal block={lightboxBlock} onClose={() => setLightboxBlock(null)} />
+      {/* Zoomable Full-Screen Equation / Table / Figure Lightbox */}
+      <MediaLightboxModal
+        block={lightboxBlock}
+        onClose={() => setLightboxBlock(null)}
+        onDecodeEquation={(blk) => {
+          const bIdx = blocks.findIndex((x) => x.block_id === blk.block_id);
+          const prevText = bIdx > 0 ? blocks[bIdx - 1]?.text ?? "" : "";
+          const nextText = bIdx >= 0 ? blocks[bIdx + 1]?.text ?? "" : "";
+          setLightboxBlock(null);
+          setFormulaTarget({
+            blockId: blk.block_id,
+            equation: blk.text,
+            context: `${prevText} ${nextText}`,
+          });
+        }}
+      />
+
+      {/* In-Document Search Modal */}
+      <Modal
+        visible={searchOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => onSearchOpenChange?.(false)}
+      >
+        <Pressable
+          onPress={() => onSearchOpenChange?.(false)}
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(17,17,16,0.52)",
+            paddingTop: 64,
+            paddingHorizontal: 16,
+            alignItems: "center",
+          }}
+        >
+          <Pressable
+            onPress={() => undefined}
+            style={{
+              width: "100%",
+              maxWidth: 540,
+              maxHeight: "75%",
+              backgroundColor: surfaceBg,
+              borderRadius: 20,
+              borderWidth: 1,
+              borderColor: border,
+              padding: 16,
+              gap: 12,
+            }}
+          >
+            <View className="flex-row items-center gap-2">
+              <SearchIcon size={16} color={muted} />
+              <TextInput
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder="Search in this document…"
+                placeholderTextColor={muted}
+                autoFocus
+                style={{
+                  flex: 1,
+                  fontFamily: sansFont,
+                  fontSize: 14,
+                  color: ink,
+                  paddingVertical: 8,
+                }}
+              />
+              <Pressable
+                onPress={() => onSearchOpenChange?.(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Close search"
+                style={{ padding: 6 }}
+              >
+                <CloseIcon size={16} color={ink} />
+              </Pressable>
+            </View>
+            <ScrollView contentContainerStyle={{ gap: 8 }}>
+              {searchMatches.length === 0 ? (
+                <Text style={{ fontFamily: sansFont, fontSize: 13, color: muted, paddingVertical: 12 }}>
+                  No passages match "{searchQuery}".
+                </Text>
+              ) : (
+                searchMatches.map((blk) => (
+                  <Pressable
+                    key={blk.block_id}
+                    onPress={() => {
+                      setActiveBlockId(blk.block_id);
+                      onSearchOpenChange?.(false);
+                    }}
+                    style={{
+                      backgroundColor: cardBg,
+                      borderRadius: 12,
+                      padding: 12,
+                      gap: 3,
+                      borderWidth: 1,
+                      borderColor: border,
+                    }}
+                  >
+                    <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: isNight ? colors.gold : colors.teal }}>
+                      {blk.type.toUpperCase()} · p.{blk.page_number} · {blk.block_id}
+                    </Text>
+                    <Text numberOfLines={2} style={{ fontFamily: bodyFont, fontSize: 13.5, color: ink }}>
+                      {blk.text}
+                    </Text>
+                  </Pressable>
+                ))
+              )}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Celebrating Akshu Chapter Milestone Sheet */}
       <MilestoneSheet milestone={milestone} onClose={() => setMilestone(null)} />
