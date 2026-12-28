@@ -146,11 +146,16 @@ def svg_to_webp_bytes(svg_xml: str, *, width: int = 800, height: int = 600, styl
             raise ValueError("Panel has no visible subject")
         if style == "editorial_ink":
             # Offset rows of ink dots confined to midtones, leaving paper and blacks clean.
+            tile = Image.new("L", (12, 12))
+            pen = ImageDraw.Draw(tile)
+            for ty in (0, 6):
+                offset = ty // 2
+                for tx in (offset, offset + 6):
+                    pen.ellipse((tx, ty, tx + 2, ty + 2), fill=48)
             dots = Image.new("L", art.size)
-            pen = ImageDraw.Draw(dots)
-            for y in range(0, height, 6):
-                for x in range(y % 12 // 2, width, 6):
-                    pen.ellipse((x, y, x + 2, y + 2), fill=48)
+            for y in range(0, height, 12):
+                for x in range(0, width, 12):
+                    dots.paste(tile, (x, y))
             tones = art.convert("L").point(lambda v: max(0, 245 - abs(v - 130) * 2.3))
             art.paste((22, 25, 31), mask=ImageChops.multiply(dots, tones))
         out = io.BytesIO()

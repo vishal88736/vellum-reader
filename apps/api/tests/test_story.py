@@ -184,3 +184,42 @@ def test_hindi_translation_only_for_untranslated_text():
 
     assert asyncio.run(localize_text(Translator(), "Home", "hi")) == "घर"
     assert asyncio.run(localize_text(Translator(), "घर", "hi")) == "घर"
+
+
+def test_pdf_alignment_preserves_indic_combining_marks(tmp_path):
+    import pymupdf
+    from providers.base import OCRPageBlock
+    from services.story import parse_chapter_pdf
+
+    pdf = tmp_path / "indic.pdf"
+    with pymupdf.open() as doc:
+        doc.new_page()
+        doc.save(pdf)
+
+    phrase = "हिंदी पठनम् अक्षरः।"
+
+    class DocAI:
+        async def parse_document(self, data, filename, mime, language):
+            return {1: [OCRPageBlock(text=f"भूमिका। {phrase} समाप्ति।")]}
+
+    block = ContentBlock(
+        block_id="ch01_p001", chapter_index=0, page_number=1,
+        type="paragraph", text=phrase,
+    )
+    result = asyncio.run(parse_chapter_pdf(DocAI(), pdf, [block], "hi"))
+    assert result[0].text == phrase
+
+
+def test_localize_text_covers_all_supported_indic_languages():
+    from services.story import localize_text
+
+    seen = []
+
+    class Translator:
+        async def translate_text(self, text, source_language, target_language):
+            seen.append(target_language)
+            return f"translated-{target_language}"
+
+    for code in ("mr", "gu", "kn", "pa", "ml", "or"):
+        assert asyncio.run(localize_text(Translator(), "Hello", code)) == f"translated-{code}"
+    assert seen == ["mr", "gu", "kn", "pa", "ml", "or"]

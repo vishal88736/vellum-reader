@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import re
+import unicodedata
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -29,6 +30,10 @@ class Outline(BaseModel):
     beats: list[Beat]
 
 
+def _is_indic_word_char(ch: str) -> bool:
+    return ch.isalnum() or unicodedata.category(ch) in {"Mn", "Mc"}
+
+
 async def parse_chapter_pdf(
     provider: SarvamProvider, source: Path, blocks: list[ContentBlock], language: str | None,
 ) -> list[ContentBlock]:
@@ -51,22 +56,26 @@ async def parse_chapter_pdf(
         raise ValueError("Doc AI returned no readable pages")
     pages = {}
     for number, items in output.items():
-        text = " ".join(item.text for item in items)
-        offsets = [m.start() for m in re.finditer(r"\w", text)]
+        text = unicodedata.normalize("NFC", " ".join(item.text for item in items))
+        offsets = [i for i, ch in enumerate(text) if _is_indic_word_char(ch)]
         pages[number] = (text, offsets, "".join(text[i].lower() for i in offsets))
     reconciled = []
     for block in blocks:
         text, offsets, normalized = pages[block.page_number]
-        key = re.sub(r"\W", "", block.text).lower()
+        block_nfc = unicodedata.normalize("NFC", block.text)
+        word_indices = [i for i, ch in enumerate(block_nfc) if _is_indic_word_char(ch)]
+        key = "".join(block_nfc[i].lower() for i in word_indices)
         start = normalized.find(key)
         match = None
         if key and start >= 0 and block.type not in {"equation", "table"}:
-            match = text[offsets[start]:offsets[start + len(key) - 1] + 1]
-            match = re.match(r"\W*", block.text)[0] + match + re.search(r"\W*$", block.text)[0]
+            leading = block_nfc[:word_indices[0]]
+            trailing = block_nfc[word_indices[-1] + 1:]
+            match = leading + text[offsets[start]:offsets[start + len(key) - 1] + 1] + trailing
         elif len(key) > 20 and block.type not in {"equation", "table"}:
             # Accept minor OCR differences only if the entire passage agrees.
             for item in output[block.page_number]:
-                candidate = re.sub(r"\W", "", item.text).lower()
+                item_nfc = unicodedata.normalize("NFC", item.text)
+                candidate = "".join(ch.lower() for ch in item_nfc if _is_indic_word_char(ch))
                 if abs(len(candidate) - len(key)) <= len(key) * 0.06 and (
                     SequenceMatcher(None, key, candidate).ratio() >= 0.96
                 ):
@@ -194,9 +203,15 @@ async def story_context(
 _LANGUAGE_SCRIPTS = {
     "hi": ("Hindi in Devanagari", r"[अ-ह]"),
     "sa": ("Sanskrit in Devanagari", r"[अ-ह]"),
+    "mr": ("Marathi in Devanagari", r"[अ-ह]"),
     "ta": ("Tamil", r"[\u0b80-\u0bff]"),
     "te": ("Telugu", r"[\u0c00-\u0c7f]"),
     "bn": ("Bengali", r"[\u0980-\u09ff]"),
+    "gu": ("Gujarati", r"[\u0a80-\u0aff]"),
+    "kn": ("Kannada", r"[\u0c80-\u0cff]"),
+    "pa": ("Punjabi in Gurmukhi", r"[\u0a00-\u0a7f]"),
+    "ml": ("Malayalam", r"[\u0d00-\u0d7f]"),
+    "or": ("Odia", r"[\u0b00-\u0b7f]"),
 }
 
 

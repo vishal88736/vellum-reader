@@ -58,6 +58,7 @@ class IngestionResult:
     detected_language: str
     total_pages: int
     blocks: list[ContentBlock]
+    source_path: str | None = None
 
 
 def _clamp01(value: float) -> float:
@@ -1112,17 +1113,23 @@ class DocumentIngestionPipeline:
         if "application/pdf" in content_type or url.lower().endswith(".pdf") or payload[:4] == b"%PDF":
             target = self.document_dir(document_id) / "source.pdf"
             target.write_bytes(payload)
-            return self._ingest_pdf(document_id, target, language_hint=language_hint, report=report)
+            result = self._ingest_pdf(document_id, target, language_hint=language_hint, report=report)
+            result.source_path = str(target)
+            return result
 
         if "application/epub+zip" in content_type or url.lower().endswith(".epub"):
             target = self.document_dir(document_id) / "source.epub"
             target.write_bytes(payload)
-            return self._ingest_epub(document_id, target, language_hint=language_hint, report=report)
+            result = self._ingest_epub(document_id, target, language_hint=language_hint, report=report)
+            result.source_path = str(target)
+            return result
 
         if content_type.startswith("image/"):
             target = self.document_dir(document_id) / "source.png"
             target.write_bytes(payload)
-            return self._ingest_scan(document_id, target, language_hint=language_hint, report=report)
+            result = self._ingest_scan(document_id, target, language_hint=language_hint, report=report)
+            result.source_path = str(target)
+            return result
 
         soup = BeautifulSoup(payload.decode("utf-8", errors="replace"), "html.parser")
         title = soup.title.get_text(" ", strip=True) if soup.title else None

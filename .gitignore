@@ -26,5 +26,7 @@ __pycache__
 screenshot-*.png
 apps/video/
 video/
+launch-v3/
+launch-v4/
 data/
 apps/api/data/

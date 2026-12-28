@@ -884,6 +884,7 @@ class ComicGenerationPipeline:
         image_generator: ComicImageGenerator | None = None,
         insight_classifier: object | None = None,
         doc_ai: SarvamProvider | None = None,
+        artifact_store: object | None = None,
         max_workers: int = 4,
         is_live: bool = False,
     ) -> None:
@@ -892,6 +893,7 @@ class ComicGenerationPipeline:
         self._renderer = image_generator or ProceduralEditorialImageGenerator()
         self._insight_classifier = insight_classifier
         self._doc_ai = doc_ai
+        self._artifacts = artifact_store
         self._max_workers = max(1, max_workers)
         self._is_live = is_live
 
@@ -941,6 +943,12 @@ class ComicGenerationPipeline:
 
         report("planning_script", 0, 0, 8)
         pdf = self.storage_dir / "documents" / document_id / "source.pdf"
+        restore_fn = getattr(self._artifacts, "restore", None)
+        if callable(restore_fn) and self._doc_ai and not pdf.is_file():
+            try:
+                pdf = restore_fn(pdf)
+            except Exception as exc:
+                logger.warning("Could not restore source PDF for Doc AI (%s)", type(exc).__name__)
         parse_failed = False
         if self._doc_ai and pdf.is_file():
             try:

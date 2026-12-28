@@ -240,6 +240,7 @@ class DocumentStore:
         detected_language: str,
         total_pages: int,
         blocks: list[ContentBlock],
+        source_path: str | None = None,
     ) -> None:
         chapters = {b.chapter_index for b in blocks}
         total_chapters = (max(chapters) + 1) if chapters else 0
@@ -279,6 +280,7 @@ class DocumentStore:
                     total_pages = ?,
                     total_chapters = ?,
                     total_blocks = ?,
+                    source_path = COALESCE(?, source_path),
                     status = 'ready',
                     stage = 'ready',
                     progress_percent = 100,
@@ -293,6 +295,7 @@ class DocumentStore:
                     total_pages,
                     total_chapters,
                     len(blocks),
+                    source_path,
                     now,
                     document_id,
                 ),

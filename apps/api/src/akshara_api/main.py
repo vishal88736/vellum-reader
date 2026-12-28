@@ -91,6 +91,7 @@ def create_app(
             llm_provider=registry.llm, embedding_provider=registry.embeddings, is_live=is_live,
         ),
         doc_ai=registry.ocr if is_live and hasattr(registry.ocr, "parse_document") else None,
+        artifact_store=application.state.artifacts,
         image_generator=comic_image_generator
         or get_comic_image_generator(image_provider=registry.image, is_live=is_live),
         insight_classifier=registry.llm if hasattr(registry.llm, "classify_key_insight") else None,

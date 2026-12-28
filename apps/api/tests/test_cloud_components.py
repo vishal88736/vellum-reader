@@ -267,3 +267,143 @@ def test_exhausted_generation_is_terminal_and_can_be_retried(tmp_path):
     assert store.start_comic_job("doc_demo", 0, **options)[1]
     dispatcher.handle_failure(job_id)
     assert store.get_comic_job("doc_demo", 0).status == "queued"
+
+
+def test_local_submit_marks_sent_and_missing_doc_fails_cleanly(tmp_path):
+    app = demo_app(tmp_path)
+    dispatcher = JobDispatcher(app)
+    background = BackgroundTasks()
+    job_id = asyncio.run(dispatcher.submit(background, "comic", {
+        "document_id": "missing_doc", "chapter_index": 0,
+        "style": "editorial_ink", "target_language": "en", "max_panels": 1,
+    }))
+    assert dispatcher.status()["awaiting_dispatch"] == 0
+    assert dispatcher.execute(job_id)["failed"] is True
+    assert dispatcher.status()["unfinished"] == 0
+    assert dispatcher._generate("ingest", {"document_id": "missing_doc"}) is False
+
+
+def test_local_run_pending_caps_repeated_failures(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    app = demo_app(tmp_path)
+    dispatcher = JobDispatcher(app)
+    dispatcher._max_local_attempts = 2
+    with sqlite3.connect(dispatcher.db) as conn:
+        conn.execute(
+            "INSERT INTO work_items (id, kind, payload, generated, completed, sent) VALUES (?, ?, ?, 1, 0, 0)",
+            ("stuck", "comic", '{"document_id":"doc_demo"}'),
+        )
+    attempts = 0
+
+    def always_fail(job_id):
+        nonlocal attempts
+        attempts += 1
+        raise RuntimeError("upload down")
+
+    monkeypatch.setattr(dispatcher, "execute", always_fail)
+    real_sleep = asyncio.sleep
+    clock = [0.0]
+    sleeps = 0
+
+    async def fake_sleep(seconds):
+        nonlocal sleeps
+        sleeps += 1
+        if sleeps >= 5:
+            raise asyncio.CancelledError
+        clock[0] += seconds
+        await real_sleep(0)
+
+    monkeypatch.setattr("services.jobs.time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(
+        "services.jobs.asyncio",
+        SimpleNamespace(
+            sleep=fake_sleep,
+            create_task=asyncio.create_task,
+            to_thread=asyncio.to_thread,
+            shield=asyncio.shield,
+            CancelledError=asyncio.CancelledError,
+        ),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(dispatcher.run_pending())
+
+    assert attempts == 2
+    with sqlite3.connect(dispatcher.db) as conn:
+        assert conn.execute("SELECT sent FROM work_items WHERE id='stuck'").fetchone()[0] == 1
+
+
+def test_url_ingestion_persists_source_path_for_page_preview(tmp_path):
+    from schemas.document import DocumentRecord
+    from services.ingest import IngestionResult
+
+    app = create_app(Settings(storage_dir=tmp_path, akshara_provider_mode="mock"))
+    store = app.state.document_store
+    pdf_path = tmp_path / "documents/doc_url/source.pdf"
+    pdf_path.parent.mkdir(parents=True)
+    pdf_path.write_bytes(b"%PDF-1.4")
+    store.create_document(DocumentRecord(
+        id="doc_url", title="URL PDF", author="A", source_type="url",
+        detected_language="en", total_pages=1, status="queued", cover_color="#1D4D4F",
+    ))
+    assert store.get_source_info("doc_url")[0] is None
+    result = IngestionResult(
+        title="URL PDF", author="A", detected_language="en", total_pages=1,
+        blocks=_sample_blocks(), source_path=str(pdf_path),
+    )
+    store.save_ingestion_result(
+        "doc_url", title=result.title, author=result.author,
+        detected_language=result.detected_language, total_pages=result.total_pages,
+        blocks=result.blocks, source_path=result.source_path,
+    )
+    assert store.get_source_info("doc_url")[0] == str(pdf_path)
+
+
+def test_hosted_audio_reuse_and_comic_pdf_restore(tmp_path):
+    from schemas.voice import AudioAlignmentEntry, ChapterAudioResponse
+    from services.comic import ComicGenerationPipeline
+
+    app = demo_app(tmp_path)
+    app.state.artifacts = ArtifactStore(tmp_path, bucket="private", client=ObjectClient())
+    audio_file = tmp_path / "documents/doc_demo/audio/ch00_verbatim_en_std_localized.wav"
+    audio_file.parent.mkdir(parents=True, exist_ok=True)
+    audio_file.write_bytes(b"RIFF")
+    app.state.artifacts.publish(audio_file)
+    audio_file.unlink()
+    track = ChapterAudioResponse(
+        document_id="doc_demo", chapter_index=0, mode="verbatim", language="en", code_mix=False,
+        audio_url="/v1/documents/doc_demo/audio/ch00_verbatim_en_std_localized.wav",
+        duration_ms=100, provider="sarvam", fallback_used=False,
+        alignment=[AudioAlignmentEntry(block_id="ch01_p001", sentence_index=0, text="Hi", start_ms=0, end_ms=100)],
+        updated_at="2026-12-27T00:00:00Z",
+    )
+    app.state.document_store.upsert_audio_job(
+        "doc_demo", 0, mode="verbatim", language="en", code_mix=False, status="ready", progress=100, track=track,
+    )
+    with TestClient(app) as client:
+        resp = client.post(
+            "/v1/documents/doc_demo/chapters/0/audio",
+            json={"mode": "verbatim", "language": "en", "code_mix": False},
+        )
+        assert resp.status_code == 202
+        assert resp.json()["status"] == "ready"
+        assert resp.json()["track"]["audio_url"] == track.audio_url
+
+    pdf_path = tmp_path / "documents/doc_demo/source.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4")
+    app.state.artifacts.publish(pdf_path)
+    pdf_path.unlink()
+    seen_exists = []
+
+    class FakeDocAI:
+        async def parse_document(self, data, filename, mime, language):
+            seen_exists.append(pdf_path.is_file())
+            raise RuntimeError("stop after restore check")
+
+    pipeline = ComicGenerationPipeline(tmp_path, doc_ai=FakeDocAI(), artifact_store=app.state.artifacts)
+    pipeline.generate_chapter(
+        document_id="doc_demo", document_title="Demo", chapter_index=0,
+        blocks=_sample_blocks(), style="editorial_ink", target_language="en", max_panels=1,
+    )
+    assert pdf_path.is_file()

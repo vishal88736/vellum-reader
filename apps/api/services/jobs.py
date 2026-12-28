@@ -7,6 +7,7 @@ import json
 import logging
 import sqlite3
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -21,6 +22,9 @@ class JobDispatcher:
         self.client = client
         self.db = app.state.settings.storage_dir / "jobs.db"
         self.execution_lock = threading.Lock()
+        self._local_attempts: dict[str, int] = {}
+        self._local_retry_after: dict[str, float] = {}
+        self._max_local_attempts = 5
         with sqlite3.connect(self.db) as conn:
             conn.execute("""CREATE TABLE IF NOT EXISTS work_items (
                 id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL,
@@ -32,8 +36,8 @@ class JobDispatcher:
         job_id = uuid.uuid4().hex
         with sqlite3.connect(self.db) as conn:
             conn.execute(
-                "INSERT INTO work_items (id, kind, payload) VALUES (?, ?, ?)",
-                (job_id, kind, json.dumps(payload)),
+                "INSERT INTO work_items (id, kind, payload, sent) VALUES (?, ?, ?, ?)",
+                (job_id, kind, json.dumps(payload), 1 if self.client is None else 0),
             )
         if self.client is None:
             background.add_task(self.execute, job_id)
@@ -128,11 +132,14 @@ class JobDispatcher:
 
     async def run_pending(self) -> None:
         while True:
+            now = time.monotonic()
             with sqlite3.connect(self.db) as conn:
                 rows = conn.execute(
                     "SELECT id, generated FROM work_items WHERE completed = 0 AND sent = 0"
                 ).fetchall()
             for job_id, generated in rows:
+                if now < self._local_retry_after.get(job_id, 0.0):
+                    continue
                 try:
                     if self.client is None or generated:
                         execution = asyncio.create_task(asyncio.to_thread(self.execute, job_id))
@@ -141,10 +148,26 @@ class JobDispatcher:
                         except asyncio.CancelledError:
                             await execution
                             raise
+                        self._local_attempts.pop(job_id, None)
+                        self._local_retry_after.pop(job_id, None)
                     else:
                         await self.publish(job_id)
                 except Exception:
-                    logger.warning("Job %s will be retried by the publisher", job_id)
+                    if self.client is None or generated:
+                        attempts = self._local_attempts.get(job_id, 0) + 1
+                        self._local_attempts[job_id] = attempts
+                        if attempts >= self._max_local_attempts:
+                            logger.error("Job %s paused after %d failed dispatch attempts; will retry on restart", job_id, attempts)
+                            with sqlite3.connect(self.db) as conn:
+                                conn.execute("UPDATE work_items SET sent = 1 WHERE id = ? AND completed = 0", (job_id,))
+                            self._local_attempts.pop(job_id, None)
+                            self._local_retry_after.pop(job_id, None)
+                        else:
+                            backoff = min(60.0, 5.0 * (2 ** (attempts - 1)))
+                            self._local_retry_after[job_id] = time.monotonic() + backoff
+                            logger.warning("Job %s failed (attempt %d/%d); retrying in %.0fs", job_id, attempts, self._max_local_attempts, backoff)
+                    else:
+                        logger.warning("Job %s will be retried by the publisher", job_id)
             await asyncio.sleep(5)
 
     def execute(self, job_id: str) -> dict:
@@ -185,7 +208,11 @@ class JobDispatcher:
         store = state.document_store
         document_id = payload["document_id"]
         if kind == "ingest":
-            source_path, source_url, source_type = store.get_source_info(document_id)
+            source_info = store.get_source_info(document_id)
+            if source_info is None:
+                logger.warning("Skipping ingest job for missing document %s", document_id)
+                return False
+            source_path, source_url, source_type = source_info
             path = state.artifacts.restore(Path(source_path)) if source_path else None
             _run_ingestion_job(
                 store,
@@ -196,9 +223,13 @@ class JobDispatcher:
                 source_url=source_url,
                 language_hint=payload.get("language_hint"),
             )
-            return store.get_status(document_id).status == "ready"
+            status = store.get_status(document_id)
+            return status is not None and status.status == "ready"
         chapter_index = payload["chapter_index"]
         doc = store.get_document_summary(document_id)
+        if doc is None:
+            logger.warning("Skipping %s job for missing document %s", kind, document_id)
+            return False
         blocks = [
             b
             for b in store.get_all_document_blocks(document_id)
@@ -219,13 +250,15 @@ class JobDispatcher:
                 target_language=payload["target_language"],
                 max_panels=payload["max_panels"],
             )
-            return store.get_comic_job(document_id, chapter_index).status == "ready"
+            job = store.get_comic_job(document_id, chapter_index)
+            return job is not None and job.status == "ready"
         if kind == "audio":
             options = dict(
                 mode=payload["mode"], language=payload["language"], code_mix=payload["code_mix"]
             )
             _run_audio_job(store, state.voice_pipeline, **common, **options)
-            return store.get_audio_job(document_id, chapter_index, **options).status == "ready"
+            job = store.get_audio_job(document_id, chapter_index, **options)
+            return job is not None and job.status == "ready"
         raise ValueError("Unknown job kind")
 
 

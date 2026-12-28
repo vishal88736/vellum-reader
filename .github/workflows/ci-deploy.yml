@@ -69,7 +69,7 @@ jobs:
           uv run pytest -v tests
 
       - name: Validate Docker image build
-        run: docker build -t akshara-api:ci ./apps/api
+        run: docker build --build-arg INSTALL_CLOUD=true -t akshara-api:ci ./apps/api
 
   deploy-api-aws:
     name: Build & Deploy API to AWS
@@ -116,7 +116,7 @@ jobs:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          docker build -t "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" -t "$REGISTRY/$ECR_REPOSITORY:latest" ./apps/api
+          docker build --build-arg INSTALL_CLOUD=true -t "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" -t "$REGISTRY/$ECR_REPOSITORY:latest" ./apps/api
           docker push "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
           docker push "$REGISTRY/$ECR_REPOSITORY:latest"
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
 from schemas.comic import ComicJobResponse, ComicStyle, GenerateComicRequest
@@ -161,7 +161,7 @@ async def get_comic_panel_image(
     document_id: str,
     chapter_index: int,
     filename: str,
-) -> FileResponse:
+) -> Response:
     safe_name = Path(filename).name
     if document_id in {".", ".."} or safe_name != filename or ".." in filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid panel filename.")
