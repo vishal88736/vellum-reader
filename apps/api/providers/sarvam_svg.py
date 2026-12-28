@@ -100,6 +100,17 @@ def _sanitize_element(elem: ET.Element) -> None:
             elem.attrib[attr] = sanitized
 
 
+def _has_drawable_geometry(el: ET.Element) -> bool:
+    name = _local_name(el.tag)
+    if name not in _DRAWABLE_TAGS:
+        return False
+    if name == "path":
+        return bool((el.get("d") or "").strip())
+    if name in {"polygon", "polyline"}:
+        return bool((el.get("points") or "").strip())
+    return True
+
+
 def sanitize_and_validate_svg(raw_text: str, *, width: int = 800, height: int = 600) -> str:
     """Extract, sanitize, and validate a standalone text-free editorial SVG."""
     fragment = _extract_svg_fragment(raw_text)
@@ -121,7 +132,7 @@ def sanitize_and_validate_svg(raw_text: str, *, width: int = 800, height: int = 
     root.set("height", str(height))
     root.set("preserveAspectRatio", "xMidYMid slice")
 
-    shape_count = sum(1 for el in root.iter() if _local_name(el.tag) in _DRAWABLE_TAGS)
+    shape_count = sum(1 for el in root.iter() if _has_drawable_geometry(el))
     if shape_count < 2:
         raise ValueError(f"SVG must contain at least 2 geometric shapes (found {shape_count}).")
 
@@ -275,13 +286,20 @@ class SarvamSVGComicRenderer:
         width, height = (600, 800) if aspect_ratio == "3:4" else (800, 600)
         prompt = self.build_svg_prompt(scene_prompt, style_preset, continuity_seed, width, height)
 
+        # Live benchmark (3 panels, editorial_ink): reasoning_effort="low" was 2.2x faster
+        # (30.6s, 3/3 ok) than unset (68.4s, 1/3 ok) and null (67.9s, 2/3 ok); retry only
+        # the single failed panel before falling back to sarvam-105b.
         attempts = [
+            ("/v2/chat/completions", self._model, "low"),
             ("/v2/chat/completions", self._model, "low"),
             ("/v1/chat/completions", self._fallback_model, None),
         ]
         last_err: Exception | None = None
+        skip_primary = False
         async with httpx.AsyncClient(timeout=120.0, transport=self._transport) as client:
-            for endpoint, model, reasoning_effort in attempts:
+            for idx, (endpoint, model, reasoning_effort) in enumerate(attempts):
+                if skip_primary and model == self._model:
+                    continue
                 try:
                     svg_xml = await self._request_svg(
                         client,
@@ -297,9 +315,23 @@ class SarvamSVGComicRenderer:
                     )
                 except Exception as exc:
                     last_err = exc
+                    msg = str(exc)
+                    # Don't burn a second primary call on hard auth/model errors or invisible SVGs.
+                    if model == self._model and (
+                        "Panel has no visible subject" in msg
+                        or any(code in msg for code in ("HTTP 404", "HTTP 401", "HTTP 403"))
+                    ):
+                        skip_primary = True
+                        logger.warning(
+                            "SarvamSVGComicRenderer model '%s' failed (%s); falling back immediately.",
+                            model,
+                            exc,
+                        )
+                        continue
                     logger.warning(
-                        "SarvamSVGComicRenderer model '%s' failed (%s); trying fallback if available.",
+                        "SarvamSVGComicRenderer model '%s' attempt %d failed (%s); retrying single panel/fallback.",
                         model,
+                        idx + 1,
                         exc,
                     )
 

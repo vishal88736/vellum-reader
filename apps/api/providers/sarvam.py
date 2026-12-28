@@ -184,10 +184,18 @@ class SarvamProvider:
                 },
             )
             resp.raise_for_status()
-            raw = resp.json()["choices"][0]["message"].get("content") or ""
+            choice = resp.json()["choices"][0]
+            finish_reason = choice.get("finish_reason")
+            raw = choice["message"].get("content") or ""
+        if not str(raw).strip():
+            raise ValueError(
+                f"Sarvam-105B returned blank/whitespace content (finish_reason={finish_reason})."
+            )
         match = re.search(r"\{[\s\S]*\}", raw)
         if not match:
-            raise ValueError("Sarvam-105B response did not contain JSON.")
+            raise ValueError(
+                f"Sarvam-105B response did not contain JSON (finish_reason={finish_reason})."
+            )
         return schema.model_validate_json(match.group(0))
 
     async def generate_conversation_json(

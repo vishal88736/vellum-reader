@@ -981,7 +981,7 @@ class ComicGenerationPipeline:
                 if not panel_text:
                     continue
                 try:
-                    is_insight, _ = _run_async(classifier_fn(panel_text))
+                    is_insight, _ = _run_async(classifier_fn(panel_text[:4000]))
                     panel.is_twist_or_key_insight = panel.is_twist_or_key_insight or bool(is_insight)
                 except Exception as exc:
                     logger.warning(

@@ -226,6 +226,10 @@ export function ComicView({
   const [error, setError] = useState<string | null>(null);
   const [selectedPanelId, setSelectedPanelId] = useState<string | null>(null);
   const [proofPanel, setProofPanel] = useState<ComicPanel | null>(null);
+  const [zoomPanelIndex, setZoomPanelIndex] = useState<number | null>(null);
+  const [panelZoom, setPanelZoom] = useState(1);
+  const [panelPan, setPanelPan] = useState({ x: 0, y: 0 });
+  const panelDragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
   const [layoutMode, setLayoutMode] = useState<"strip" | "grid">("grid");
   const [bibleExpanded, setBibleExpanded] = useState(false);
   const [bubbleLang, setBubbleLang] = useState(() => normalizeTranslateCode(targetLanguage));
@@ -505,6 +509,38 @@ export function ComicView({
     }
     setProofPanel(panel);
   };
+
+  const openPanelZoom = (index: number) => {
+    const panel = comic?.panels[index];
+    if (!panel) return;
+    setSelectedPanelId(panel.panel_id);
+    if (panel.source_block_ids[0]) {
+      setActiveBlockId(panel.source_block_ids[0]);
+    }
+    setPanelZoom(1);
+    setPanelPan({ x: 0, y: 0 });
+    panelDragRef.current = null;
+    setZoomPanelIndex(index);
+  };
+
+  const closePanelZoom = () => {
+    setPanelZoom(1);
+    setPanelPan({ x: 0, y: 0 });
+    panelDragRef.current = null;
+    setZoomPanelIndex(null);
+  };
+
+  const setPanelZoomClamped = (next: number) => {
+    const clamped = Math.max(1, Math.min(3, Math.round(next * 10) / 10));
+    setPanelZoom(clamped);
+    if (clamped === 1) setPanelPan({ x: 0, y: 0 });
+  };
+
+  useEffect(() => {
+    setPanelZoom(1);
+    setPanelPan({ x: 0, y: 0 });
+    panelDragRef.current = null;
+  }, [zoomPanelIndex]);
 
   const proofBlocks: ContentBlock[] = proofPanel
     ? proofPanel.source_block_ids
@@ -894,7 +930,15 @@ export function ComicView({
                     }}
                   >
                     {/* Panel Image + Key Insight Akshu shocked micro-badge */}
-                    <View style={{ position: "relative" }}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Zoom comic panel ${idx + 1}`}
+                      onPress={(ev) => {
+                        ev.stopPropagation?.();
+                        openPanelZoom(idx);
+                      }}
+                      style={{ position: "relative" }}
+                    >
                       {isSampleImg ? (
                         <ProceduralPanelArt panel={panel} style={comic.style} index={idx} />
                       ) : (
@@ -923,6 +967,23 @@ export function ComicView({
                         </Text>
                       </View>
 
+                      {/* Tap-to-zoom pill */}
+                      <View
+                        style={{
+                          position: "absolute",
+                          bottom: 8,
+                          right: 8,
+                          paddingHorizontal: 8,
+                          paddingVertical: 3,
+                          borderRadius: 999,
+                          backgroundColor: "rgba(26,25,22,0.78)",
+                        }}
+                      >
+                        <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: colors.surface }}>
+                          ⤢ Zoom
+                        </Text>
+                      </View>
+
                       {/* Key-insight marker with Akshu shocked micro-badge */}
                       {panel.is_twist_or_key_insight && (
                         <View
@@ -946,7 +1007,7 @@ export function ComicView({
                           </Text>
                         </View>
                       )}
-                    </View>
+                    </Pressable>
 
                     {/* Crisp native typography caption box + selectable speech bubbles */}
                     <View style={{ padding: 14, gap: 10 }}>
@@ -1080,6 +1141,266 @@ export function ComicView({
           </View>
         </Modal>
       )}
+
+      {/* Full-screen Comic Panel Zoom / Pan Modal (resets to 1.0x on close or panel change) */}
+      {comic && zoomPanelIndex !== null && comic.panels[zoomPanelIndex] && (() => {
+        const zPanel = comic.panels[zoomPanelIndex]!;
+        const isSampleImg = zPanel.image_url.startsWith("sample://");
+        const activeLangMeta = getTranslateLanguage(bubbleLang);
+        const translatedPanel =
+          bubbleLang !== normalizeTranslateCode(comic.target_language)
+            ? translatedBubbles[bubbleLang]?.[zPanel.panel_id]
+            : undefined;
+        const zCaption = translatedPanel?.caption ?? zPanel.caption;
+        const zDialogue = translatedPanel?.dialogue ?? zPanel.dialogue;
+        const canPrev = zoomPanelIndex > 0;
+        const canNext = zoomPanelIndex < comic.panels.length - 1;
+        const webPanProps =
+          Platform.OS === "web"
+            ? ({
+                onWheel: (e: { preventDefault: () => void; deltaY: number }) => {
+                  e.preventDefault();
+                  setPanelZoomClamped(panelZoom + (e.deltaY < 0 ? 0.25 : -0.25));
+                },
+                onMouseDown: (e: { clientX: number; clientY: number }) => {
+                  if (panelZoom <= 1) return;
+                  panelDragRef.current = { x: e.clientX, y: e.clientY, ox: panelPan.x, oy: panelPan.y };
+                },
+                onMouseMove: (e: { clientX: number; clientY: number }) => {
+                  if (!panelDragRef.current) return;
+                  setPanelPan({
+                    x: panelDragRef.current.ox + (e.clientX - panelDragRef.current.x),
+                    y: panelDragRef.current.oy + (e.clientY - panelDragRef.current.y),
+                  });
+                },
+                onMouseUp: () => {
+                  panelDragRef.current = null;
+                },
+                onMouseLeave: () => {
+                  panelDragRef.current = null;
+                },
+              } as Record<string, unknown>)
+            : {};
+
+        const artwork = (
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 680,
+              transform:
+                Platform.OS === "web"
+                  ? [{ translateX: panelPan.x }, { translateY: panelPan.y }, { scale: panelZoom }]
+                  : [{ scale: panelZoom }],
+              borderRadius: 14,
+              overflow: "hidden",
+              backgroundColor: mutedBg,
+              borderWidth: 1,
+              borderColor: "#3A3A34",
+            }}
+          >
+            {isSampleImg ? (
+              <ProceduralPanelArt panel={zPanel} style={comic.style} index={zoomPanelIndex} />
+            ) : (
+              <Image
+                source={{ uri: absoluteApiUrl(zPanel.image_url) }}
+                style={{ width: "100%", aspectRatio: comic.style === "webtoon" ? 3 / 4 : 4 / 3, backgroundColor: mutedBg }}
+                resizeMode="contain"
+                accessibilityLabel={zCaption}
+              />
+            )}
+          </View>
+        );
+
+        return (
+          <Modal visible transparent={false} animationType="none" onRequestClose={closePanelZoom}>
+            <View
+              style={{
+                flex: 1,
+                backgroundColor: "#111110",
+                paddingTop: Platform.OS === "web" ? 16 : 48,
+                paddingBottom: 18,
+                paddingHorizontal: 14,
+                gap: 12,
+              }}
+            >
+              <View
+                className="flex-row flex-wrap items-center justify-between gap-2"
+                style={{ borderBottomWidth: 1, borderBottomColor: "#292925", paddingBottom: 10 }}
+              >
+                <View style={{ gap: 2 }}>
+                  <Text style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "700", color: colors.gold, letterSpacing: 1 }}>
+                    PANEL {zoomPanelIndex + 1} OF {comic.panels.length} · {zPanel.panel_id}
+                  </Text>
+                  <Text style={{ fontFamily: sansFont, fontSize: 12.5, fontWeight: "600", color: "#F2EFE9" }}>
+                    Zoom: {panelZoom.toFixed(1)}×{Platform.OS === "web" && panelZoom > 1 ? " · Drag to pan" : ""}
+                  </Text>
+                </View>
+
+                <View className="flex-row items-center gap-1.5">
+                  {[1, 1.5, 2, 3].map((level) => (
+                    <Pressable
+                      key={level}
+                      onPress={() => setPanelZoomClamped(level)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Panel zoom ${level}x`}
+                      style={{
+                        paddingHorizontal: 8,
+                        paddingVertical: 5,
+                        borderRadius: 999,
+                        backgroundColor: Math.abs(panelZoom - level) < 0.05 ? colors.teal : "#242421",
+                        borderWidth: 1,
+                        borderColor: Math.abs(panelZoom - level) < 0.05 ? colors.teal : "#3F3D36",
+                      }}
+                    >
+                      <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: "#F2EFE9" }}>
+                        {level}×
+                      </Text>
+                    </Pressable>
+                  ))}
+                  <Pressable
+                    onPress={closePanelZoom}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close panel zoom"
+                    style={{
+                      width: 32,
+                      height: 32,
+                      borderRadius: 16,
+                      backgroundColor: "#242421",
+                      borderWidth: 1,
+                      borderColor: "#3F3D36",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <CloseIcon size={15} color="#F2EFE9" />
+                  </Pressable>
+                </View>
+              </View>
+
+              {Platform.OS === "web" ? (
+                <View
+                  {...webPanProps}
+                  style={{ flex: 1, overflow: "hidden", alignItems: "center", justifyContent: "center" }}
+                >
+                  {artwork}
+                </View>
+              ) : (
+                <ScrollView
+                  style={{ flex: 1 }}
+                  maximumZoomScale={4}
+                  minimumZoomScale={1}
+                  contentContainerStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center" }}
+                >
+                  {artwork}
+                </ScrollView>
+              )}
+
+              {/* Crisp native-text caption + dialogue bubbles inside zoom view (zero horizontal overflow) */}
+              <View
+                style={{
+                  backgroundColor: "#1B1A17",
+                  borderRadius: 14,
+                  borderWidth: 1,
+                  borderColor: "#32302A",
+                  padding: 12,
+                  gap: 6,
+                  maxWidth: "100%",
+                }}
+              >
+                <Text
+                  style={{
+                    fontFamily: serifFont,
+                    fontSize: 13.5,
+                    lineHeight: Math.round(13.5 * lineHeights.indic),
+                    color: "#F2EFE9",
+                    writingDirection: activeLangMeta.rtl ? "rtl" : "ltr",
+                    textAlign: activeLangMeta.rtl ? "right" : "left",
+                    flexShrink: 1,
+                  }}
+                >
+                  {zCaption}
+                </Text>
+                {zDialogue.slice(0, 2).map((line, dIdx) => (
+                  <Text
+                    key={`${zPanel.panel_id}_zd${dIdx}`}
+                    style={{
+                      fontFamily: sansFont,
+                      fontSize: 12,
+                      lineHeight: Math.round(12 * lineHeights.indic),
+                      color: "#D3CEC2",
+                      writingDirection: activeLangMeta.rtl ? "rtl" : "ltr",
+                      textAlign: activeLangMeta.rtl ? "right" : "left",
+                      flexShrink: 1,
+                    }}
+                  >
+                    <Text style={{ fontWeight: "700", color: colors.gold }}>{line.speaker}: </Text>
+                    {line.line}
+                  </Text>
+                ))}
+              </View>
+
+              <View className="flex-row items-center justify-between gap-2">
+                <Pressable
+                  disabled={!canPrev}
+                  accessibilityRole="button"
+                  accessibilityLabel="Previous panel"
+                  onPress={() => openPanelZoom(zoomPanelIndex - 1)}
+                  style={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderRadius: 999,
+                    backgroundColor: canPrev ? "#242421" : "#181816",
+                    borderWidth: 1,
+                    borderColor: "#3F3D36",
+                    opacity: canPrev ? 1 : 0.45,
+                  }}
+                >
+                  <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: "#F2EFE9" }}>
+                    ← Prev
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Open source proof from zoom"
+                  onPress={() => {
+                    closePanelZoom();
+                    setProofPanel(zPanel);
+                  }}
+                  style={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderRadius: 999,
+                    backgroundColor: colors.terracotta,
+                  }}
+                >
+                  <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.surface }}>
+                    Source Proof
+                  </Text>
+                </Pressable>
+                <Pressable
+                  disabled={!canNext}
+                  accessibilityRole="button"
+                  accessibilityLabel="Next panel"
+                  onPress={() => openPanelZoom(zoomPanelIndex + 1)}
+                  style={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderRadius: 999,
+                    backgroundColor: canNext ? "#242421" : "#181816",
+                    borderWidth: 1,
+                    borderColor: "#3F3D36",
+                    opacity: canNext ? 1 : 0.45,
+                  }}
+                >
+                  <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: "#F2EFE9" }}>
+                    Next →
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          </Modal>
+        );
+      })()}
     </View>
   );
 }

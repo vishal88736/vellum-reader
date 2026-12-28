@@ -247,3 +247,126 @@ def test_regenerated_styles_keep_distinct_retrievable_images(tmp_path: Path) -> 
         image = pipeline.find_panel_file("doc_styles", 0, filename)
         assert image is not None
         assert chapter.style in image.parent.name
+
+
+def test_storyboard_planner_retries_once_on_blank_or_malformed_json() -> None:
+    from services.comic import ProviderComicScriptPlanner
+
+    blocks = _sample_blocks()
+    calls: list[str] = []
+
+    class RetryingLLM:
+        provider_name = "sarvam"
+
+        async def generate_json(self, prompt: str, schema, system_prompt: str = ""):
+            _ = system_prompt
+            calls.append(prompt)
+            if len(calls) == 1:
+                raise ValueError("Sarvam-105B returned blank/whitespace content (finish_reason=length).")
+            return schema.model_validate(
+                {
+                    "continuity_bible": {
+                        "setting_style": "Editorial ink",
+                        "color_palette": ["#FAF6EE", "#1D4D4F"],
+                        "entities": [
+                            {
+                                "name": "Reader",
+                                "role": "Protagonist",
+                                "visual_description": "Teal coat figure.",
+                                "palette_hex": "#1D4D4F",
+                            }
+                        ],
+                        "summary": "Consistent cast.",
+                    },
+                    "panels": [
+                        {
+                            "panel_id": "ch01_panel_01",
+                            "source_block_ids": [blocks[0].block_id],
+                            "scene_prompt": "Wide library shot with reader opening book.",
+                            "significance": "Sets up the memory question.",
+                            "caption": "Memory begins with calm reflow.",
+                            "dialogue": [],
+                            "is_twist_or_key_insight": True,
+                        }
+                    ],
+                }
+            )
+
+        def stream_text(self, prompt: str, context: str = ""):
+            _ = (prompt, context)
+            raise NotImplementedError
+
+    planner = ProviderComicScriptPlanner(RetryingLLM(), is_live=True)
+    script = planner.plan_chapter(
+        document_title="Memory Study",
+        chapter_index=0,
+        blocks=blocks,
+        style="editorial_ink",
+        target_language="en",
+        max_panels=1,
+    )
+    assert len(calls) == 2
+    assert "Retry with concise complete JSON" in calls[1]
+    assert planner.last_fallback_used is False
+    assert script.panels[0].significance == "Sets up the memory question."
+    assert script.panels[0].source_block_ids == [blocks[0].block_id]
+
+
+def test_single_panel_svg_retry_does_not_regenerate_other_panels(tmp_path: Path) -> None:
+    import threading
+    from providers.sarvam_svg import sanitize_and_validate_svg, svg_to_webp_bytes
+    from services.comic import ProviderComicImageGenerator
+
+    valid_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600">'
+        '<rect x="0" y="0" width="800" height="600" fill="#FAF6EE"/>'
+        '<circle cx="400" cy="300" r="120" fill="#1D4D4F"/>'
+        '</svg>'
+    )
+    valid_webp = svg_to_webp_bytes(sanitize_and_validate_svg(valid_svg))
+    lock = threading.Lock()
+    panel_calls: dict[str, int] = {}
+
+    class InternalRetryProvider:
+        provider_name = "sarvam-svg"
+
+        async def generate_panel(
+            self, scene_prompt: str, style_preset: str, continuity_seed: str, aspect_ratio: str = "4:3"
+        ) -> bytes:
+            _ = (style_preset, continuity_seed, aspect_ratio)
+            key = "p2" if "Panel 2 of" in scene_prompt else ("p1" if "Panel 1 of" in scene_prompt else "p3")
+            for _attempt in range(2):
+                with lock:
+                    panel_calls[key] = panel_calls.get(key, 0) + 1
+                    count = panel_calls[key]
+                if key == "p2" and count == 1:
+                    continue
+                return valid_webp
+            raise RuntimeError("unreachable")
+
+    class StubPlanner(DeterministicComicScriptPlanner):
+        provider_name = "sarvam"
+
+    renderer = ProviderComicImageGenerator(InternalRetryProvider(), is_live=True)
+    pipeline = ComicGenerationPipeline(
+        tmp_path / "retry_storage",
+        script_planner=StubPlanner(),
+        image_generator=renderer,
+        max_workers=3,
+        is_live=True,
+    )
+    chapter = pipeline.generate_chapter(
+        document_id="doc_retry",
+        document_title="Retry Study",
+        chapter_index=0,
+        blocks=_sample_blocks()[:3],
+        style="editorial_ink",
+        target_language="en",
+        max_panels=3,
+    )
+    assert len(chapter.panels) == 3
+    assert chapter.fallback_used is False
+    assert renderer.last_fallback_used is False
+    assert panel_calls["p1"] == 1
+    assert panel_calls["p2"] == 2
+    assert panel_calls["p3"] == 1

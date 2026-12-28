@@ -42,7 +42,6 @@ import {
   absoluteApiUrl,
   askAkshuQuestion,
   generateChapterAudio,
-  isSampleDocument,
   transcribeDocumentAudio,
 } from "@/lib/api";
 import {
@@ -438,8 +437,8 @@ export function VoiceStage({
     setQaAnswer(null);
     setMicStatusNote(null);
 
-    // Offline or sample showcase docs fall back strictly to Web SpeechRecognition / typing.
-    if (isSampleDocument(documentId) || isOffline) {
+    // Offline falls back to Web SpeechRecognition / typing; online (including sample_attention) hits live /transcribe.
+    if (isOffline) {
       startWebSpeechFallback();
       return;
     }
@@ -493,7 +492,7 @@ export function VoiceStage({
     } catch {
       setMicStatusNote("Could not start mic — type your question below.");
     }
-  }, [audio, documentId, isOffline, nativeRecorder, recordingMic, startWebSpeechFallback, stopMicAndTranscribe]);
+  }, [audio, isOffline, nativeRecorder, recordingMic, startWebSpeechFallback, stopMicAndTranscribe]);
 
   const anyFallbackUsed = Boolean(
     track?.fallback_used || qaAnswer?.fallback_used || sttFallbackUsed,

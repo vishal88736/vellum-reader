@@ -592,7 +592,9 @@ export async function askAkshuQuestion(params: {
   language: string;
   codeMix: boolean;
 }): Promise<AskAkshuResponse> {
-  if (!isSampleDocument(params.documentId)) {
+  const isBrowserOffline =
+    typeof navigator !== "undefined" && navigator.onLine === false;
+  if (!isBrowserOffline) {
     try {
       const resp = await fetch(`${API_BASE_URL}/v1/documents/${params.documentId}/ask`, {
         method: "POST",

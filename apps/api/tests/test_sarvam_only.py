@@ -64,6 +64,7 @@ def test_sanitize_svg_strips_unsafe_and_text_tags_and_rasterizes_webp() -> None:
     [
         "<!DOCTYPE svg [<!ENTITY xxe SYSTEM 'file:///etc/passwd'>]><svg></svg>",
         "<svg><rect x='0' y='0' width='10' height='10'/></svg>",  # fewer than 2 shapes
+        "<svg><rect x='0' y='0' width='10' height='10'/><path d='   '/></svg>",  # empty path doesn't count
         "no svg markup at all",
         "<svg><rect x='0' y='0'></svg>",  # malformed XML
     ],
@@ -109,6 +110,24 @@ def test_sarvam_svg_renderer_uses_token_factory_and_falls_back_to_sarvam_105b() 
     out_fb = asyncio.run(fb_renderer.generate_panel("Math diagram", "whiteboard", "seed-2"))
     assert out_fb[:4] == b"RIFF" and out_fb[8:12] == b"WEBP"
     assert fb_models == [DEFAULT_COMIC_SVG_MODEL, "sarvam-105b"]
+
+    # Transient null/empty content on primary model retries ONLY the single panel on primary before fallback.
+    retry_models: list[str] = []
+
+    def handler_transient_null(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        retry_models.append(body["model"])
+        if len(retry_models) == 1:
+            return httpx.Response(200, json={"choices": [{"finish_reason": "length", "message": {"content": None}}]})
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": _RICH_SVG}}]})
+
+    retry_renderer = SarvamSVGComicRenderer(
+        api_key="sk_sarvam",
+        transport=httpx.MockTransport(handler_transient_null),
+    )
+    out_retry = asyncio.run(retry_renderer.generate_panel("Retry scene", "editorial_ink", "seed-3"))
+    assert out_retry[:4] == b"RIFF" and out_retry[8:12] == b"WEBP"
+    assert retry_models == [DEFAULT_COMIC_SVG_MODEL, DEFAULT_COMIC_SVG_MODEL]
 
 
 def test_single_sarvam_key_registry_has_zero_warnings() -> None:
