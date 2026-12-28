@@ -41,6 +41,17 @@ export const TRANSLATE_LANGUAGES: readonly TranslateLanguage[] = [
 
 export const PINNED_TRANSLATE_LANGUAGES = TRANSLATE_LANGUAGES.filter((l) => l.pinned);
 export const OTHER_TRANSLATE_LANGUAGES = TRANSLATE_LANGUAGES.filter((l) => !l.pinned);
+export const TTS_LANGUAGES = TRANSLATE_LANGUAGES.filter((l) => l.ttsSupported);
+export const NATIVE_TTS_LANGUAGES = TTS_LANGUAGES.filter((l) => l.code !== "sa");
+export const TEXT_ONLY_TTS_LANGUAGES = TRANSLATE_LANGUAGES.filter((l) => !l.ttsSupported);
+
+/** Map UI/ISO code to backend Sarvam Bulbul v4 Flash TTS BCP-47 code (`or` -> `od-IN`, `sa` -> `hi-IN`). */
+export function toTtsBcp47(code: string): string {
+  const canonical = normalizeTranslateCode(code);
+  if (canonical === "sa") return "hi-IN";
+  if (canonical === "or") return "od-IN";
+  return toTranslateBcp47(canonical);
+}
 
 const BY_CODE = new Map<string, TranslateLanguage>(
   TRANSLATE_LANGUAGES.map((lang) => [lang.code, lang]),

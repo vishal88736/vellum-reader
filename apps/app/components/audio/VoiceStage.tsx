@@ -24,6 +24,7 @@ import {
 import {
   ActivityIndicator,
   Image,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -36,7 +37,7 @@ import {
 } from "react-native";
 import { STORYBOOK_ASSETS, paperBlendStyle } from "@/components/StorybookArt";
 import { FallbackChip } from "@/components/FallbackChip";
-import { CloseIcon, PauseIcon, PlayIcon, SparkleIcon } from "@/components/Icons";
+import { ChevronDownIcon, CloseIcon, GlobeIcon, PauseIcon, PlayIcon, SearchIcon, SparkleIcon } from "@/components/Icons";
 import {
   absoluteApiUrl,
   askAkshuQuestion,
@@ -44,6 +45,14 @@ import {
   isSampleDocument,
   transcribeDocumentAudio,
 } from "@/lib/api";
+import {
+  NATIVE_TTS_LANGUAGES,
+  TEXT_ONLY_TTS_LANGUAGES,
+  TTS_LANGUAGES,
+  getTranslateLanguage,
+  normalizeTranslateCode,
+  toTtsBcp47,
+} from "@/lib/languages";
 import { useAksharaStore } from "@/lib/store";
 import { useIsOffline } from "@/services/offlineCache";
 
@@ -54,15 +63,6 @@ interface VoiceStageProps {
   blocks: ContentBlock[];
   onCiteBlock?: (blockId: string) => void;
 }
-
-const OUTPUT_LANGS = [
-  { code: "en", label: "EN" },
-  { code: "hi", label: "HI" },
-  { code: "sa", label: "SA" },
-  { code: "ta", label: "TA" },
-  { code: "bn", label: "BN" },
-  { code: "te", label: "TE" },
-] as const;
 
 const sansFont = Platform.select({
   ios: fontFamilies.sans.native,
@@ -115,6 +115,10 @@ export function VoiceStage({
   const [qaAnswer, setQaAnswer] = useState<AskAkshuResponse | null>(null);
   const [sttFallbackUsed, setSttFallbackUsed] = useState(false);
   const [trackError, setTrackError] = useState<string | null>(null);
+  const [trackErrorKind, setTrackErrorKind] = useState<"mock" | "fallback" | "error" | null>(null);
+  const [langPickerOpen, setLangPickerOpen] = useState(false);
+  const [langQuery, setLangQuery] = useState("");
+  const [pendingLang, setPendingLang] = useState("en");
 
   const wasPlayingBeforeAsk = useRef(false);
   const loggedListenRef = useRef<string | null>(null);
@@ -144,6 +148,7 @@ export function VoiceStage({
     setMiniPlayer(null);
     setLoadingTrack(true);
     setTrackError(null);
+    setTrackErrorKind(null);
     setJobProgress({ status: "queued", progress: 0 });
     const load = async () => {
       try {
@@ -156,12 +161,15 @@ export function VoiceStage({
         });
         if (signal.aborted) return;
         if (result.provider.startsWith("mock-")) {
+          setTrackErrorKind("mock");
           throw new Error("Backend is in mock mode — live speech requires AKSHARA_PROVIDER_MODE=live.");
         }
         if (result.fallback_used || result.provider === "fallback-synth") {
-          throw new Error("Speech is unavailable for this track. Try again shortly.");
+          setTrackErrorKind("fallback");
+          throw new Error("Speech fell back to a placeholder tone — live synthesis is currently unavailable.");
         }
-        if (result.language !== language || result.mode !== mode || result.code_mix !== codeMix) {
+        if (normalizeTranslateCode(result.language) !== normalizeTranslateCode(language) || result.mode !== mode || result.code_mix !== codeMix) {
+          setTrackErrorKind("error");
           throw new Error("The audio track does not match your selection. Please retry.");
         }
         audio.loadTrack({
@@ -172,7 +180,10 @@ export function VoiceStage({
         }, false);
         setTrack(result);
       } catch (err) {
-        if (!signal.aborted) setTrackError(err instanceof Error ? err.message : "Audio unavailable.");
+        if (!signal.aborted) {
+          setTrackErrorKind((prev) => prev ?? "error");
+          setTrackError(err instanceof Error ? err.message : "Audio unavailable.");
+        }
       } finally {
         if (!signal.aborted) setLoadingTrack(false);
       }
@@ -577,39 +588,105 @@ export function VoiceStage({
             </View>
           </View>
 
-          <View className="flex-row flex-wrap items-center gap-1.5">
-            {OUTPUT_LANGS.map((l) => {
-              const active = language === l.code;
-              return (
-                <Pressable
-                  key={l.code}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => {
-                    if (l.code !== "en" && l.code !== "hi") setCodeMix(false);
-                    setLanguage(l.code);
-                  }}
-                  style={{
-                    paddingHorizontal: 10,
-                    paddingVertical: 4,
-                    borderRadius: 999,
-                    backgroundColor: active ? colors.ink : mutedBg,
-                  }}
-                >
-                  <Text
+          <View className="flex-row flex-wrap items-center justify-between gap-2">
+            <View className="flex-row flex-wrap items-center gap-1.5">
+              {TTS_LANGUAGES.slice(0, 6).map((l) => {
+                const active = normalizeTranslateCode(language) === l.code;
+                return (
+                  <Pressable
+                    key={l.code}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Audio language ${l.label}`}
+                    accessibilityState={{ selected: active }}
+                    onPress={() => {
+                      if (l.code !== "en" && l.code !== "hi") setCodeMix(false);
+                      setLanguage(l.code);
+                    }}
                     style={{
-                      fontFamily: sansFont,
-                      fontSize: 11,
-                      fontWeight: "700",
-                      color: active ? colors.surface : muted,
+                      paddingHorizontal: 10,
+                      paddingVertical: 4,
+                      borderRadius: 999,
+                      backgroundColor: active ? colors.forest : mutedBg,
+                      borderWidth: 1,
+                      borderColor: active ? colors.forestDark : border,
                     }}
                   >
-                    {l.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
+                    <Text
+                      style={{
+                        fontFamily: sansFont,
+                        fontSize: 11,
+                        fontWeight: "700",
+                        color: active ? "#FFFDF8" : muted,
+                      }}
+                    >
+                      {l.shortLabel}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+
+              {!TTS_LANGUAGES.slice(0, 6).some((l) => l.code === normalizeTranslateCode(language)) && (() => {
+                const meta = getTranslateLanguage(language);
+                return (
+                  <View
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 4,
+                      borderRadius: 999,
+                      backgroundColor: meta.code === "sa" ? "#F5DC9B" : colors.forest,
+                      borderWidth: 1,
+                      borderColor: meta.code === "sa" ? colors.gold : colors.forestDark,
+                    }}
+                  >
+                    <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: meta.code === "sa" ? colors.espresso : "#FFFDF8" }}>
+                      {meta.shortLabel}
+                    </Text>
+                  </View>
+                );
+              })()}
+            </View>
+
+            <Pressable
+              onPress={() => {
+                setPendingLang(normalizeTranslateCode(language));
+                setLangQuery("");
+                setLangPickerOpen(true);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Open audio language picker"
+              className="flex-row items-center gap-1.5"
+              style={{
+                paddingHorizontal: 11,
+                paddingVertical: 5,
+                borderRadius: 999,
+                backgroundColor: isNight ? "#24221D" : colors.sageWash,
+                borderWidth: 1,
+                borderColor: isNight ? colors.gold : "#B7D0B5",
+              }}
+            >
+              <GlobeIcon size={13} color={isNight ? colors.gold : colors.forest} />
+              <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "700", color: isNight ? colors.gold : colors.forest }}>
+                All 12 voices
+              </Text>
+              <ChevronDownIcon size={12} color={isNight ? colors.gold : colors.forest} />
+            </Pressable>
           </View>
+          {normalizeTranslateCode(language) === "sa" && (
+            <View
+              style={{
+                backgroundColor: isNight ? "#3A311A" : "#FDF2CE",
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: colors.gold,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+              }}
+            >
+              <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "600", color: isNight ? colors.gold : colors.espresso }}>
+                Sanskrit audio uses the Devanagari Hindi voice fallback (hi-IN).
+              </Text>
+            </View>
+          )}
         </View>
 
         {/* Centerpiece: Storybook Watercolor Host Avatars (Podcast) / Akshu Companion (Verbatim) */}
@@ -727,9 +804,25 @@ export function VoiceStage({
 
             {trackError && (
               <View style={{ alignItems: "center", gap: 6 }}>
-                {trackError.includes("mock mode") && <FallbackChip label="Mock mode" isNight={isNight} />}
-                <Text style={{ fontFamily: sansFont, fontSize: 11, color: colors.terracotta, textAlign: "center" }}>
-                  {trackError} <Text accessibilityRole="button" onPress={() => setRetry((n) => n + 1)}>Retry</Text>
+                {(trackErrorKind === "mock" || trackError.includes("mock mode")) && (
+                  <FallbackChip label="Mock mode" isNight={isNight} />
+                )}
+                {trackErrorKind === "fallback" && (
+                  <FallbackChip label="Fallback mode" isNight={isNight} />
+                )}
+                <Text
+                  accessibilityRole="alert"
+                  accessibilityLabel="Audio error message"
+                  style={{ fontFamily: sansFont, fontSize: 11.5, color: colors.terracotta, textAlign: "center" }}
+                >
+                  {trackError}{" "}
+                  <Text
+                    accessibilityRole="button"
+                    style={{ fontWeight: "700", textDecorationLine: "underline" }}
+                    onPress={() => setRetry((n) => n + 1)}
+                  >
+                    Retry
+                  </Text>
                 </Text>
               </View>
             )}
@@ -1062,6 +1155,244 @@ export function VoiceStage({
           })}
         </View>
       </View>
+
+      {/* Storybook Forest Audio Language Picker Modal (matches Audio language picker with Sanskrit highlight-9.png) */}
+      <Modal
+        visible={langPickerOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setLangPickerOpen(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(20,18,16,0.52)",
+            justifyContent: isWide ? "center" : "flex-end",
+            alignItems: "center",
+            padding: isWide ? 24 : 0,
+          }}
+        >
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 640,
+              maxHeight: isWide ? "84%" : "86%",
+              backgroundColor: isNight ? colors.nightSurface : colors.surface,
+              borderRadius: isWide ? 22 : 0,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              borderWidth: 1,
+              borderColor: border,
+              padding: 20,
+              gap: 14,
+            }}
+          >
+            <View className="flex-row items-center justify-between">
+              <Text style={{ fontFamily: serifFont, fontSize: 22, fontWeight: "700", color: isNight ? colors.nightInk : colors.espresso }}>
+                Audio language
+              </Text>
+              <Pressable
+                onPress={() => setLangPickerOpen(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Close audio language picker"
+                style={{ padding: 6 }}
+              >
+                <CloseIcon size={18} color={ink} />
+              </Pressable>
+            </View>
+
+            <View
+              className="flex-row items-center gap-2"
+              style={{
+                backgroundColor: mutedBg,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: border,
+                paddingHorizontal: 14,
+                paddingVertical: Platform.OS === "ios" ? 10 : 4,
+              }}
+            >
+              <SearchIcon size={15} color={muted} />
+              <TextInput
+                value={langQuery}
+                onChangeText={setLangQuery}
+                placeholder="Search language…"
+                placeholderTextColor={muted}
+                style={{
+                  flex: 1,
+                  fontFamily: sansFont,
+                  fontSize: 13.5,
+                  color: ink,
+                  paddingVertical: Platform.OS === "ios" ? 0 : 7,
+                }}
+              />
+            </View>
+
+            <ScrollView contentContainerStyle={{ gap: 12 }}>
+              <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "700", color: muted, letterSpacing: 0.6 }}>
+                Native voices ({NATIVE_TTS_LANGUAGES.length})
+              </Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {NATIVE_TTS_LANGUAGES.filter((l) => {
+                  const q = langQuery.trim().toLowerCase();
+                  return !q || l.label.toLowerCase().includes(q) || l.code.includes(q) || l.nativeLabel.toLowerCase().includes(q);
+                }).map((lang) => {
+                  const active = pendingLang === lang.code;
+                  const ttsCode = toTtsBcp47(lang.code);
+                  return (
+                    <Pressable
+                      key={lang.code}
+                      onPress={() => setPendingLang(lang.code)}
+                      accessibilityRole="radio"
+                      accessibilityLabel={`Select voice ${lang.label} (${ttsCode})`}
+                      accessibilityState={{ selected: active }}
+                      className="flex-row items-center justify-between gap-2"
+                      style={{
+                        width: isWide ? "48.6%" : "100%",
+                        paddingHorizontal: 12,
+                        paddingVertical: 10,
+                        borderRadius: 12,
+                        backgroundColor: active ? (isNight ? "#243927" : colors.sageWash) : cardBg,
+                        borderWidth: active ? 1.8 : 1,
+                        borderColor: active ? colors.forest : border,
+                      }}
+                    >
+                      <View className="flex-row items-center gap-2.5" style={{ flex: 1, minWidth: 0 }}>
+                        <View
+                          style={{
+                            width: 18,
+                            height: 18,
+                            borderRadius: 9,
+                            borderWidth: 1.8,
+                            borderColor: active ? colors.forest : muted,
+                            backgroundColor: active ? colors.forest : "transparent",
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          {active && <Text style={{ color: "#FFFDF8", fontSize: 10, fontWeight: "800" }}>✓</Text>}
+                        </View>
+                        <Text numberOfLines={1} style={{ fontFamily: sansFont, fontSize: 13.5, fontWeight: active ? "700" : "600", color: ink }}>
+                          {lang.label}
+                        </Text>
+                        <Text numberOfLines={1} style={{ fontFamily: sansFont, fontSize: 12.5, color: muted }}>
+                          {lang.nativeLabel}
+                        </Text>
+                      </View>
+                      <Text style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "600", color: muted }}>
+                        {ttsCode}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {/* Highlighted Sanskrit fallback card */}
+              {(!langQuery.trim() || "sanskrit sa संस्कृतम्".includes(langQuery.trim().toLowerCase())) && (
+                <Pressable
+                  onPress={() => setPendingLang("sa")}
+                  accessibilityRole="radio"
+                  accessibilityLabel="Select voice Sanskrit (Uses the Devanagari Hindi voice)"
+                  accessibilityState={{ selected: pendingLang === "sa" }}
+                  className="flex-row items-center gap-3"
+                  style={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 12,
+                    borderRadius: 14,
+                    backgroundColor: isNight ? "#3A311A" : "#FDF2CE",
+                    borderWidth: pendingLang === "sa" ? 2 : 1.3,
+                    borderColor: colors.gold,
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      borderWidth: 1.8,
+                      borderColor: pendingLang === "sa" ? colors.forest : "#9C7B24",
+                      backgroundColor: pendingLang === "sa" ? colors.forest : "transparent",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    {pendingLang === "sa" && <Text style={{ color: "#FFFDF8", fontSize: 11, fontWeight: "800" }}>✓</Text>}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontFamily: sansFont, fontSize: 14, fontWeight: "700", color: isNight ? colors.gold : colors.espresso }}>
+                      Sanskrit · संस्कृतम्
+                    </Text>
+                    <Text style={{ fontFamily: sansFont, fontSize: 11.5, color: isNight ? "#E5C97B" : "#6B5723" }}>
+                      Uses the Devanagari Hindi voice (hi-IN)
+                    </Text>
+                  </View>
+                </Pressable>
+              )}
+
+              {/* Text-only disabled section (ur, as, and other non-TTS locales) */}
+              <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "700", color: muted, letterSpacing: 0.6, marginTop: 4 }}>
+                Text-only · Audio unavailable ({TEXT_ONLY_TTS_LANGUAGES.length})
+              </Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {TEXT_ONLY_TTS_LANGUAGES.filter((l) => {
+                  const q = langQuery.trim().toLowerCase();
+                  return !q || l.label.toLowerCase().includes(q) || l.code.includes(q) || l.nativeLabel.toLowerCase().includes(q);
+                }).map((lang) => (
+                  <View
+                    key={lang.code}
+                    accessibilityRole="text"
+                    accessibilityState={{ disabled: true }}
+                    accessibilityLabel={`${lang.label} — Text only, audio unavailable`}
+                    className="flex-row items-center justify-between gap-2"
+                    style={{
+                      width: isWide ? "48.6%" : "100%",
+                      paddingHorizontal: 12,
+                      paddingVertical: 10,
+                      borderRadius: 12,
+                      backgroundColor: mutedBg,
+                      borderWidth: 1,
+                      borderColor: border,
+                      opacity: 0.62,
+                    }}
+                  >
+                    <View className="flex-row items-center gap-2" style={{ flex: 1, minWidth: 0 }}>
+                      <Text numberOfLines={1} style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "600", color: muted }}>
+                        {lang.label}
+                      </Text>
+                      <Text numberOfLines={1} style={{ fontFamily: sansFont, fontSize: 12, color: muted }}>
+                        {lang.nativeLabel}
+                      </Text>
+                    </View>
+                    <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: muted }}>
+                      Text only
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </ScrollView>
+
+            <Pressable
+              onPress={() => {
+                if (pendingLang !== "en" && pendingLang !== "hi") setCodeMix(false);
+                setLanguage(pendingLang);
+                setLangPickerOpen(false);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Confirm audio language"
+              style={{
+                backgroundColor: colors.forest,
+                paddingVertical: 13,
+                borderRadius: 999,
+                alignItems: "center",
+              }}
+            >
+              <Text style={{ fontFamily: sansFont, fontSize: 14, fontWeight: "700", color: "#FFFDF8" }}>
+                Confirm ({getTranslateLanguage(pendingLang).label})
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }

@@ -166,6 +166,11 @@ export function ReflowView({
   const lastScrollY = useRef(initialScrollY);
   const shouldRestoreScroll = !preferActiveBlockOnMount && initialScrollY > 0;
   const didRestoreScrollRef = useRef(!shouldRestoreScroll);
+  const didJumpToCitedRef = useRef(false);
+  const suppressChromeHideUntilRef = useRef(0);
+  const [citedHighlightId] = useState<string | null>(
+    preferActiveBlockOnMount ? activeBlockId : null,
+  );
   const skipAutoScrollRef = useRef(shouldRestoreScroll);
 
   const isNight = typography.theme === "night";
@@ -310,6 +315,11 @@ export function ReflowView({
     const y = e.nativeEvent.contentOffset.y;
     if (didRestoreScrollRef.current || y > 0) {
       onScrollPositionChange?.(y);
+    }
+    if (Date.now() < suppressChromeHideUntilRef.current) {
+      lastScrollY.current = y;
+      onChromeVisibilityChange?.(true);
+      return;
     }
     const delta = y - lastScrollY.current;
     if (!isWide && onChromeVisibilityChange) {
@@ -539,16 +549,33 @@ export function ReflowView({
                 key={blk.block_id}
                 nativeID={blk.block_id}
                 onLayout={(e) => {
-                  blockOffsets.current[blk.block_id] = e.nativeEvent.layout.y;
+                  const yPos = e.nativeEvent.layout.y;
+                  blockOffsets.current[blk.block_id] = yPos;
+                  if (
+                    preferActiveBlockOnMount &&
+                    !didJumpToCitedRef.current &&
+                    blk.block_id === activeBlockId &&
+                    scrollRef.current
+                  ) {
+                    didJumpToCitedRef.current = true;
+                    const targetY = Math.max(0, yPos - 36);
+                    suppressChromeHideUntilRef.current = Date.now() + 800;
+                    lastScrollY.current = targetY;
+                    onChromeVisibilityChange?.(true);
+                    setTimeout(() => {
+                      scrollRef.current?.scrollTo({ y: targetY, animated: false });
+                    }, 40);
+                    onConsumeScrollRestore?.();
+                  }
                 }}
                 style={{
                   opacity: dimmed ? 0.28 : 1,
-                  paddingLeft: isActive && typography.focusBeam ? 12 : hlSwatch ? 10 : 0,
+                  paddingLeft: isActive && (typography.focusBeam || citedHighlightId === blk.block_id) ? 12 : hlSwatch ? 10 : 0,
                   paddingRight: hlSwatch ? 10 : 0,
                   paddingVertical: hlSwatch ? 8 : 0,
                   borderRadius: hlSwatch ? 12 : 0,
                   backgroundColor: hlBg,
-                  borderLeftWidth: isActive && typography.focusBeam ? 3 : 0,
+                  borderLeftWidth: isActive && (typography.focusBeam || citedHighlightId === blk.block_id) ? 3 : 0,
                   borderLeftColor: colors.gold,
                   gap: 8,
                 }}

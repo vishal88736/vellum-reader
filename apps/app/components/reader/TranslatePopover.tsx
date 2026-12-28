@@ -170,51 +170,6 @@ export function TranslatePopover({
         isNight={isNight}
       />
 
-      <View style={{ backgroundColor: chipBg, borderRadius: 10, padding: 10, gap: 6 }}>
-        <Text
-          numberOfLines={4}
-          style={{ fontFamily: sansFont, fontSize: 11.5, lineHeight: 16, color: muted }}
-        >
-          {target.selection}
-        </Text>
-        {loading ? (
-          <View className="flex-row items-center gap-2" style={{ paddingVertical: 4 }}>
-            <ActivityIndicator size="small" color={colors.teal} />
-            <Text style={{ fontFamily: sansFont, fontSize: 12, color: muted }}>
-              Translating to {activeLang.label} ({activeLang.nativeLabel})…
-            </Text>
-          </View>
-        ) : (
-          <Text
-            selectable
-            accessibilityLabel={error ? "Translation error" : `Translated text in ${activeLang.label}`}
-            style={{
-              fontFamily: serifFont,
-              fontSize: 16.5,
-              lineHeight: Math.round(16.5 * lineHeights.indic),
-              fontWeight: "600",
-              color: error ? colors.terracotta : ink,
-              writingDirection: activeLang.rtl ? "rtl" : "ltr",
-              textAlign: activeLang.rtl ? "right" : "left",
-            }}
-          >
-            {error ?? result?.translated_text}
-          </Text>
-        )}
-      </View>
-
-      {target.truncatedNote && (
-        <Text style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "600", color: colors.terracotta }}>
-          {target.truncatedNote}
-        </Text>
-      )}
-
-      {result?.note && (
-        <Text style={{ fontFamily: sansFont, fontSize: 10, color: muted }}>
-          {result.note}
-        </Text>
-      )}
-
       <View className="flex-row flex-wrap items-center gap-2">
         {onApplyInline && (
           <Pressable
@@ -279,6 +234,51 @@ export function TranslatePopover({
           </Text>
         </Pressable>
       </View>
+
+      <View style={{ backgroundColor: chipBg, borderRadius: 10, padding: 10, gap: 6 }}>
+        <Text
+          numberOfLines={4}
+          style={{ fontFamily: sansFont, fontSize: 11.5, lineHeight: 16, color: muted }}
+        >
+          {target.selection}
+        </Text>
+        {loading ? (
+          <View className="flex-row items-center gap-2" style={{ paddingVertical: 4 }}>
+            <ActivityIndicator size="small" color={colors.teal} />
+            <Text style={{ fontFamily: sansFont, fontSize: 12, color: muted }}>
+              Translating to {activeLang.label} ({activeLang.nativeLabel})…
+            </Text>
+          </View>
+        ) : (
+          <Text
+            selectable
+            accessibilityLabel={error ? "Translation error" : `Translated text in ${activeLang.label}`}
+            style={{
+              fontFamily: serifFont,
+              fontSize: 16.5,
+              lineHeight: Math.round(16.5 * lineHeights.indic),
+              fontWeight: "600",
+              color: error ? colors.terracotta : ink,
+              writingDirection: activeLang.rtl ? "rtl" : "ltr",
+              textAlign: activeLang.rtl ? "right" : "left",
+            }}
+          >
+            {error ?? result?.translated_text}
+          </Text>
+        )}
+      </View>
+
+      {target.truncatedNote && (
+        <Text style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "600", color: colors.terracotta }}>
+          {target.truncatedNote}
+        </Text>
+      )}
+
+      {result?.note && (
+        <Text style={{ fontFamily: sansFont, fontSize: 10, color: muted }}>
+          {result.note}
+        </Text>
+      )}
     </View>
   );
 }
