@@ -172,3 +172,103 @@ def test_sample_narration_switch_translates_before_speech_and_reuses_track(tmp_p
         assert cached["track"]["language"] == "ta"
         assert not spoken
         assert not app.state.document_store.list_documents()
+
+
+def test_podcast_translation_preserves_non_english_source_and_word_boundaries(tmp_path):
+    from services.voice import FallbackSynthTTSProvider, VoicePipelineService, _split_translation_chunks
+    from schemas.document import ContentBlock
+
+    long_text = " ".join(["अक्षर"] * 500)
+    chunks = _split_translation_chunks(long_text, limit=180)
+    assert len(chunks) > 1
+    assert all(len(c) <= 180 and not c.startswith(" ") and not c.endswith(" ") for c in chunks)
+    assert " ".join(chunks) == long_text
+
+    calls = []
+
+    class Translator:
+        async def translate_text(self, text, source_language, target_language):
+            calls.append((source_language, target_language, text))
+            return f"[{target_language}] {text}"
+
+    voice = VoicePipelineService(
+        tmp_path,
+        tts_provider=FallbackSynthTTSProvider(),
+        translator=Translator(),
+    )
+    blocks = [ContentBlock(
+        block_id="ch01_p001", chapter_index=0, page_number=1,
+        type="paragraph", text="हिंदी पाठ में ध्यान से पठन होता है।",
+    )]
+
+    # Same-language Hindi podcast must not call Translate pretending source is English.
+    voice.generate_chapter_audio(
+        document_id="doc_hi", document_title="हिंदी", chapter_index=0,
+        blocks=blocks, mode="podcast", language="hi", source_language="hi",
+    )
+    assert calls == []
+
+    # Cross-language Hindi -> Tamil podcast translates blocks using source_language="hi".
+    voice.generate_chapter_audio(
+        document_id="doc_hi", document_title="हिंदी", chapter_index=0,
+        blocks=blocks, mode="podcast", language="ta", source_language="hi",
+    )
+    assert calls == [("hi", "ta", blocks[0].text)]
+
+
+def test_cross_language_podcast_keeps_all_12_blocks_without_english_boilerplate(tmp_path):
+    from schemas.document import ContentBlock
+    from services.voice import FallbackSynthTTSProvider, VoicePipelineService
+
+    translated_ids = []
+
+    class Translator:
+        async def translate_text(self, text, source_language, target_language):
+            assert source_language == "hi" and target_language == "ta"
+            translated_ids.append(text)
+            return f"தமிழ் {text}"
+
+    voice = VoicePipelineService(
+        tmp_path, tts_provider=FallbackSynthTTSProvider(), translator=Translator(),
+    )
+    blocks = [
+        ContentBlock(
+            block_id=f"ch01_p{i:03d}", chapter_index=0, page_number=1,
+            type="paragraph", text=f"हिंदी वाक्य {i}।",
+        )
+        for i in range(1, 13)
+    ]
+    track = voice.generate_chapter_audio(
+        document_id="doc_hi12", document_title="हिंदी अध्ययन", chapter_index=0,
+        blocks=blocks, mode="podcast", language="ta", source_language="hi",
+    )
+    assert len(translated_ids) == 12
+    assert len(track.alignment) == 13
+    assert {e.block_id for e in track.alignment} >= {"ch01_p011", "ch01_p012"}
+    for entry in track.alignment:
+        assert "Welcome to Akshara Podcast" not in entry.text
+        assert "According to" not in entry.text
+        assert "Next section:" not in entry.text
+
+
+def test_unsupported_languages_return_400_instead_of_hindi_fallback(tmp_path):
+    from fastapi.testclient import TestClient
+    from akshara_api.config import Settings
+    from akshara_api.main import create_app
+
+    app = create_app(Settings(_env_file=None, storage_dir=tmp_path, AKSHARA_PROVIDER_MODE="live", SARVAM_API_KEY="sk_test"))
+    with TestClient(app) as client:
+        tr_bad = client.post(
+            "/v1/documents/sample_attention/translate-block",
+            json={"block_id": "ch01_p001", "selection": "Hello", "target_language": "fr"},
+        )
+        assert tr_bad.status_code == 400
+        assert "Unsupported language" in tr_bad.json()["detail"]
+
+        for bad_tts in ("ur", "as", "ur-IN", "as-IN"):
+            tts_bad = client.post(
+                "/v1/documents/sample_attention/chapters/0/audio",
+                json={"mode": "verbatim", "language": bad_tts, "code_mix": False},
+            )
+            assert tts_bad.status_code == 400
+            assert "Unsupported language" in tts_bad.json()["detail"]

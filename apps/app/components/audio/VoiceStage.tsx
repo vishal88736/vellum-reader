@@ -153,6 +153,9 @@ export function VoiceStage({
           },
         });
         if (signal.aborted) return;
+        if (result.provider.startsWith("mock-")) {
+          throw new Error("Backend is in mock mode — live speech requires AKSHARA_PROVIDER_MODE=live.");
+        }
         if (result.fallback_used || result.provider === "fallback-synth") {
           throw new Error("Speech is unavailable for this track. Try again shortly.");
         }
@@ -666,9 +669,12 @@ export function VoiceStage({
             )}
 
             {trackError && (
-              <Text style={{ fontFamily: sansFont, fontSize: 11, color: colors.terracotta, textAlign: "center" }}>
-                {trackError} <Text accessibilityRole="button" onPress={() => setRetry((n) => n + 1)}>Retry</Text>
-              </Text>
+              <View style={{ alignItems: "center", gap: 6 }}>
+                {trackError.includes("mock mode") && <FallbackChip label="Mock mode" isNight={isNight} />}
+                <Text style={{ fontFamily: sansFont, fontSize: 11, color: colors.terracotta, textAlign: "center" }}>
+                  {trackError} <Text accessibilityRole="button" onPress={() => setRetry((n) => n + 1)}>Retry</Text>
+                </Text>
+              </View>
             )}
           </View>
 

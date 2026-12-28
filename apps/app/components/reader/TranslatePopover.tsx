@@ -14,6 +14,7 @@ export interface SelectionTarget {
   chapterIndex?: number;
   pageNumber?: number;
   sourceLanguage?: string;
+  truncatedNote?: string;
 }
 
 interface TranslatePopoverProps {
@@ -82,8 +83,14 @@ export function TranslatePopover({
         setResult(res);
         onFallbackChange?.(Boolean(res.fallback_used));
       })
-      .catch(() => {
-        if (alive) setError("Translation unavailable. Try selecting a language again.");
+      .catch((err) => {
+        if (alive) {
+          setError(
+            err instanceof Error && err.message
+              ? err.message
+              : "Translation unavailable. Try selecting a language again.",
+          );
+        }
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -144,7 +151,12 @@ export function TranslatePopover({
           >
             BILINGUAL TRANSLATE
           </Text>
-          {result?.fallback_used && <FallbackChip isNight={isNight} />}
+          {(result?.fallback_used || result?.provider === "offline-fallback") && (
+            <FallbackChip
+              label={result.fallback_used ? "Fallback mode" : "Mock / Offline"}
+              isNight={isNight}
+            />
+          )}
         </View>
         <Pressable onPress={onClose} accessibilityLabel="Close translation popover">
           <CloseIcon size={14} color={muted} />
@@ -205,6 +217,12 @@ export function TranslatePopover({
           </Text>
         )}
       </View>
+
+      {target.truncatedNote && (
+        <Text style={{ fontFamily: sansFont, fontSize: 10, color: colors.terracotta }}>
+          {target.truncatedNote}
+        </Text>
+      )}
 
       {result?.note && (
         <Text style={{ fontFamily: sansFont, fontSize: 10, color: muted }}>

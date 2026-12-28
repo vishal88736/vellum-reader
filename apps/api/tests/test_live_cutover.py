@@ -101,7 +101,7 @@ def test_health_providers_endpoint_never_leaks_keys(tmp_path: Path) -> None:
     secret_bfl = "bfl_super_secret_value"
 
     # Mock mode: clean, zero warnings
-    mock_app = create_app(settings=Settings(storage_dir=tmp_path / "mock", AKSHARA_PROVIDER_MODE="mock"))
+    mock_app = create_app(settings=Settings(_env_file=None, storage_dir=tmp_path / "mock", AKSHARA_PROVIDER_MODE="mock"))
     mock_resp = TestClient(mock_app).get("/v1/health/providers")
     assert mock_resp.status_code == 200
     body = mock_resp.json()

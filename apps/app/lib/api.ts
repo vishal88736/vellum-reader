@@ -238,24 +238,44 @@ export async function translateBlockSelection(params: {
   targetLanguage: string;
 }): Promise<TranslateBlockResponse> {
   try {
+    const payload =
+      params.selection.length > 500
+        ? {
+            block_id: params.blockId,
+            text: params.selection.slice(0, 4000),
+            target_language: params.targetLanguage,
+            source_language: params.sourceLanguage ?? null,
+          }
+        : {
+            block_id: params.blockId,
+            selection: params.selection,
+            target_language: params.targetLanguage,
+            source_language: params.sourceLanguage ?? null,
+          };
     const resp = await fetch(
       `${API_BASE_URL}/v1/documents/${params.documentId}/translate-block`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          block_id: params.blockId,
-          selection: params.selection,
-          target_language: params.targetLanguage,
-          source_language: params.sourceLanguage ?? null,
-        }),
+        body: JSON.stringify(payload),
       },
     );
     if (resp.ok) {
       return TranslateBlockResponseSchema.parse(await resp.json());
     }
-  } catch {
-    // Fall through to deterministic offline glossary preview.
+    if (resp.status === 400) {
+      const errBody = await resp.json().catch(() => null);
+      const detail =
+        errBody && typeof errBody.detail === "string"
+          ? errBody.detail
+          : `Unsupported translation request (HTTP 400).`;
+      throw new Error(detail);
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message && !err.message.includes("fetch")) {
+      throw err;
+    }
+    // Fall through to deterministic offline glossary preview when API is unreachable.
   }
 
   const cleanKey = params.selection.replace(/[.,;:!?'"()\[\]।—–]/g, "").trim().toLowerCase();
@@ -494,7 +514,16 @@ export async function generateChapterAudio(params: {
       }),
     },
   );
-  if (!postResp.ok) throw new Error(`Audio synthesis failed (HTTP ${postResp.status})`);
+  if (!postResp.ok) {
+    let detail = "";
+    try {
+      const body = await postResp.json();
+      if (typeof body?.detail === "string") detail = body.detail;
+    } catch {
+      // non-JSON proxy/gateway error
+    }
+    throw new Error(detail || `Audio synthesis failed (HTTP ${postResp.status})`);
+  }
 
   const initial = ChapterAudioJobResponseSchema.parse(await postResp.json());
   params.onProgress?.(initial);

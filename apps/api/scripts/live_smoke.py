@@ -28,6 +28,7 @@ class StepResult:
     latency_ms: int
     fallback_used: bool | None
     detail: str
+    mock: bool = False
 
 
 def build_smoke_pdf_bytes() -> bytes:
@@ -89,7 +90,7 @@ def _print_table(results: list[StepResult]) -> None:
     rows = [
         (
             r.name,
-            "PASS" if r.passed else "FAIL",
+            "FAIL" if not r.passed else ("MOCK" if r.mock else "PASS"),
             f"{r.latency_ms} ms",
             "-" if r.fallback_used is None else ("true" if r.fallback_used else "false"),
             r.detail[:64],
@@ -122,6 +123,8 @@ def run_smoke(base_url: str, *, strict_live: bool, timeout: float) -> list[StepR
     block_ids: list[str] = []
     eq_block_id: str | None = None
     first_block_id: str | None = None
+    is_mock_mode = False
+    img_provider = ""
 
     with httpx.Client(base_url=base, timeout=timeout) as client:
         # 1. Provider health
@@ -133,6 +136,7 @@ def run_smoke(base_url: str, *, strict_live: bool, timeout: float) -> list[StepR
             warnings = data.get("warnings") or []
             sarvam_ok = bool(data.get("sarvam_configured"))
             mode = str(data.get("provider_mode"))
+            is_mock_mode = mode != "live"
             img_provider = str(data.get("image_provider"))
             if strict_live and (mode != "live" or not sarvam_ok or warnings):
                 raise AssertionError(
@@ -145,6 +149,7 @@ def run_smoke(base_url: str, *, strict_live: bool, timeout: float) -> list[StepR
                     int((time.monotonic() - t0) * 1000),
                     None,
                     f"mode={mode} sarvam={sarvam_ok} img={img_provider} warnings={len(warnings)}",
+                    mock=is_mock_mode,
                 )
             )
         except Exception as exc:
@@ -229,13 +234,16 @@ def run_smoke(base_url: str, *, strict_live: bool, timeout: float) -> list[StepR
                 raise AssertionError("Empty translated_text")
             if strict_live and (fb or tl_data.get("provider") != "sarvam-translate"):
                 raise AssertionError(f"provider={tl_data.get('provider')} fallback_used={fb}")
+            tl_provider = str(tl_data.get("provider"))
+            tl_mock = is_mock_mode or tl_provider.startswith(("mock-", "offline-"))
             results.append(
                 StepResult(
                     "3. translate-block",
                     True,
                     int((time.monotonic() - t0) * 1000),
                     fb,
-                    f"provider={tl_data.get('provider')}",
+                    f"provider={tl_provider}{' (mock)' if tl_mock else ''}",
+                    mock=tl_mock,
                 )
             )
         except Exception as exc:
@@ -253,13 +261,16 @@ def run_smoke(base_url: str, *, strict_live: bool, timeout: float) -> list[StepR
                 raise AssertionError("Decode missing summary or symbols")
             if strict_live and fb:
                 raise AssertionError(f"provider={dec_data.get('provider')} fallback_used=True")
+            dec_provider = str(dec_data.get("provider"))
+            dec_mock = is_mock_mode or dec_provider.startswith(("mock-", "offline-"))
             results.append(
                 StepResult(
                     "4. decode formula",
                     True,
                     int((time.monotonic() - t0) * 1000),
                     fb,
-                    f"provider={dec_data.get('provider')} symbols={len(syms)}",
+                    f"provider={dec_provider} symbols={len(syms)}{' (mock)' if dec_mock else ''}",
+                    mock=dec_mock,
                 )
             )
         except Exception as exc:
@@ -299,13 +310,15 @@ def run_smoke(base_url: str, *, strict_live: bool, timeout: float) -> list[StepR
                     raise AssertionError(f"Panel {panel.get('panel_id')} is not valid WebP")
             if strict_live and fb:
                 raise AssertionError("Comic returned fallback_used=True")
+            comic_mock = is_mock_mode or img_provider.startswith("mock-")
             results.append(
                 StepResult(
                     "5. comic+prism+svg",
                     True,
                     int((time.monotonic() - t0) * 1000),
                     fb,
-                    f"{len(comic['panels'])} WebP panels (prism+svg)",
+                    f"{len(comic['panels'])} WebP panels ({'mock/procedural' if comic_mock else 'prism+svg'})",
+                    mock=comic_mock,
                 )
             )
         except Exception as exc:
@@ -351,13 +364,16 @@ def run_smoke(base_url: str, *, strict_live: bool, timeout: float) -> list[StepR
                 raise AssertionError("Audio track is not valid RIFF/WAVE")
             if strict_live and fb:
                 raise AssertionError(f"Audio provider={track.get('provider')} fallback_used=True")
+            audio_provider = str(track.get("provider", ""))
+            audio_mock = is_mock_mode or audio_provider.startswith(("mock-", "fallback-"))
             results.append(
                 StepResult(
                     "6. audio async+wav",
                     True,
                     int((time.monotonic() - t0) * 1000),
                     fb,
-                    f"{len(alignment)} spans, {track['duration_ms']} ms",
+                    f"{len(alignment)} spans, {track['duration_ms']} ms ({audio_provider})",
+                    mock=audio_mock,
                 )
             )
         except Exception as exc:
@@ -377,13 +393,16 @@ def run_smoke(base_url: str, *, strict_live: bool, timeout: float) -> list[StepR
             fb = bool(tr_data.get("fallback_used", False))
             if strict_live and fb:
                 raise AssertionError(f"STT provider={tr_data.get('provider')} fallback_used=True")
+            tr_provider = str(tr_data.get("provider"))
+            tr_mock = is_mock_mode or tr_provider.startswith(("mock-", "offline-"))
             results.append(
                 StepResult(
                     "7. transcribe (STT)",
                     True,
                     int((time.monotonic() - t0) * 1000),
                     fb,
-                    f"provider={tr_data.get('provider')}",
+                    f"provider={tr_provider}{' (mock)' if tr_mock else ''}",
+                    mock=tr_mock,
                 )
             )
         except Exception as exc:
@@ -409,13 +428,16 @@ def run_smoke(base_url: str, *, strict_live: bool, timeout: float) -> list[StepR
                 raise AssertionError(f"Invalid Ask Akshu answer/citations: {cited}")
             if strict_live and fb:
                 raise AssertionError(f"Ask provider={ask_data.get('provider')} fallback_used=True")
+            ask_provider = str(ask_data.get("provider", ""))
+            ask_mock = is_mock_mode or ask_provider.startswith(("mock-", "fallback-"))
             results.append(
                 StepResult(
                     "8. ask akshu (conv)",
                     True,
                     int((time.monotonic() - t0) * 1000),
                     fb,
-                    f"cited={','.join(cited[:3])}",
+                    f"cited={','.join(cited[:3])}{' (mock)' if ask_mock else ''}",
+                    mock=ask_mock,
                 )
             )
         except Exception as exc:
@@ -442,7 +464,14 @@ def main() -> int:
     if failed:
         print(f"\nSmoke suite FAILED: {len(failed)}/{len(results)} step(s) failed.")
         return 1
-    print(f"\nSmoke suite PASSED: {len(results)}/{len(results)} steps green.")
+    mocked = [r for r in results if r.mock]
+    if mocked:
+        print(
+            f"\nSmoke suite ran in MOCK mode ({len(mocked)}/{len(results)} mock/offline steps — "
+            "live Sarvam APIs were NOT exercised). Set AKSHARA_PROVIDER_MODE=live and pass --strict-live."
+        )
+        return 0
+    print(f"\nSmoke suite PASSED (LIVE): {len(results)}/{len(results)} steps green.")
     return 0
 
 

@@ -8,9 +8,10 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Query, Request, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
+from providers.sarvam import TRANSLATE_BCP47, resolve_bcp47
 from schemas.document import (
     EDITORIAL_COVER_COLORS,
     BlocksPageResponse,
@@ -99,6 +100,7 @@ def _run_ingestion_job(
             detected_language=result.detected_language,
             total_pages=result.total_pages,
             blocks=result.blocks,
+            source_path=result.source_path,
         )
     except Exception as exc:
         store.update_stage(
@@ -302,7 +304,7 @@ async def get_document_page_image(
     request: Request,
     document_id: str,
     page_num: int,
-) -> FileResponse:
+) -> Response:
     if page_num < 1:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="page_num must be >= 1.")
 
@@ -343,7 +345,7 @@ async def get_document_figure(
     request: Request,
     document_id: str,
     filename: str,
-) -> FileResponse:
+) -> Response:
     safe_name = Path(filename).name
     if document_id in {".", ".."} or safe_name != filename or ".." in filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid figure filename.")
@@ -421,15 +423,24 @@ async def translate_block(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Block text not found.")
 
     detected = doc.detected_language if doc else sample_languages[document_id]
-    src_lang = (payload.source_language or detected or "en").lower().split("-")[0]
-    tgt_lang = payload.target_language.lower().split("-")[0]
+    raw_src = (payload.source_language or detected or "en").strip()
+    if raw_src.lower() == "und":
+        raw_src = "en"
+    raw_tgt = payload.target_language.strip()
+    try:
+        src_bcp47 = resolve_bcp47(raw_src, TRANSLATE_BCP47, endpoint="Sarvam Translate")
+        tgt_bcp47 = resolve_bcp47(raw_tgt, TRANSLATE_BCP47, endpoint="Sarvam Translate")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    src_lang = raw_src.lower().split("-")[0]
+    tgt_lang = raw_tgt.lower().split("-")[0]
     registry = request.app.state.provider_registry
     is_live = registry.settings.akshara_provider_mode == "live"
     translator = registry.translator
     fallback_used = False
     note: str | None = None
 
-    if translator is not None and src_lang != tgt_lang:
+    if translator is not None and src_bcp47 != tgt_bcp47:
         try:
             translated = await translator.translate_text(
                 source_text,

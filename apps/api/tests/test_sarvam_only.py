@@ -400,3 +400,40 @@ def test_comic_canvas_and_blank_retry(style, ratio, canvas, size):
     with Image.open(io.BytesIO(result)) as panel:
         assert panel.size == size
         assert panel.format == "WEBP"
+
+
+def test_sarvam_explicit_language_mappings_and_chunked_translate():
+    from providers.sarvam import STT_BCP47, TRANSLATE_BCP47, TTS_BCP47, resolve_bcp47
+
+    assert resolve_bcp47("ur", TRANSLATE_BCP47, endpoint="translate") == "ur-IN"
+    assert resolve_bcp47("as", TRANSLATE_BCP47, endpoint="translate") == "as-IN"
+    assert resolve_bcp47("or", TRANSLATE_BCP47, endpoint="translate") == "od-IN"
+    assert resolve_bcp47("or-IN", TRANSLATE_BCP47, endpoint="translate") == "od-IN"
+    assert resolve_bcp47("sa", TRANSLATE_BCP47, endpoint="translate") == "sa-IN"
+    assert resolve_bcp47("or", TTS_BCP47, endpoint="tts") == "od-IN"
+    assert resolve_bcp47("or-IN", TTS_BCP47, endpoint="tts") == "od-IN"
+    assert resolve_bcp47("ur", STT_BCP47, endpoint="stt") == "ur-IN"
+    assert resolve_bcp47("as", STT_BCP47, endpoint="stt") == "as-IN"
+
+    for bad in ("ur", "as", "ur-IN", "as-IN", "fr"):
+        with pytest.raises(ValueError, match="Unsupported language"):
+            resolve_bcp47(bad, TTS_BCP47, endpoint="tts")
+    with pytest.raises(ValueError, match="Unsupported language"):
+        resolve_bcp47("fr", TRANSLATE_BCP47, endpoint="translate")
+
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen.append(body)
+        return httpx.Response(200, json={"translated_text": f"t:{body['target_language_code']}:{len(body['input'])}"})
+
+    provider = SarvamProvider(api_key="sk_test", transport=httpx.MockTransport(handler))
+    long_text = " ".join(["reading"] * 350)  # >2700 chars
+    out = asyncio.run(provider.translate_text(long_text, "en", "ur"))
+    assert len(seen) >= 2
+    assert all(req["target_language_code"] == "ur-IN" and len(req["input"]) <= 1800 for req in seen)
+    assert "t:ur-IN:" in out
+
+    with pytest.raises(ValueError, match="Unsupported language"):
+        asyncio.run(provider.synthesize_sentences(["سلام"], "ur"))

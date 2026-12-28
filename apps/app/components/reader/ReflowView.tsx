@@ -171,14 +171,23 @@ export function ReflowView({
   };
 
   const openTranslate = (blk: ContentBlock, selection: string) => {
+    const MAX_TRANSLATE_CHARS = 4000;
+    let payload = selection;
+    let truncatedNote: string | undefined;
+    if (selection.length > MAX_TRANSLATE_CHARS) {
+      const cut = selection.lastIndexOf(" ", MAX_TRANSLATE_CHARS);
+      payload = selection.slice(0, cut > 0 ? cut : MAX_TRANSLATE_CHARS).trim();
+      truncatedNote = `Showing first ${payload.length.toLocaleString()} of ${selection.length.toLocaleString()} characters.`;
+    }
     setActiveBlockId(blk.block_id);
     setTranslateTarget({
       blockId: blk.block_id,
-      selection,
+      selection: payload,
       contextSentence: blk.text,
       chapterIndex: blk.chapter_index,
       pageNumber: blk.page_number,
       sourceLanguage,
+      truncatedNote,
     });
     setDrawerTab("translate");
   };
@@ -497,7 +506,7 @@ export function ReflowView({
 
                     {blk.type !== "figure" && blk.type !== "table" && (
                       <Pressable
-                        onPress={() => openTranslate(blk, blk.text.slice(0, 180))}
+                        onPress={() => openTranslate(blk, blk.text)}
                         className="flex-row items-center gap-1.5"
                         style={{
                           paddingHorizontal: 10,

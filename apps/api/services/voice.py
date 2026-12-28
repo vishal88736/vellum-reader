@@ -59,6 +59,7 @@ BCP47_MAP: dict[str, str] = {
     "kn": "kn-IN",
     "pa": "pa-IN",
     "ml": "ml-IN",
+    "od": "od-IN",
     "or": "od-IN",
 }
 
@@ -125,6 +126,28 @@ def _pick_bulbul_speaker(language: str, role: str, code_mix: bool) -> str:
     bcp47 = _to_bcp47(language)
     table = BULBUL_V4_SPEAKERS.get(bcp47, BULBUL_V4_SPEAKERS["en-IN"])
     return table.get(role_key, table["narrator"])
+
+
+def _split_translation_chunks(text: str, limit: int = 1800) -> list[str]:
+    cleaned = text.strip()
+    if len(cleaned) <= limit:
+        return [cleaned] if cleaned else []
+    chunks: list[str] = []
+    start = 0
+    while start < len(cleaned):
+        if len(cleaned) - start <= limit:
+            tail = cleaned[start:].strip()
+            if tail:
+                chunks.append(tail)
+            break
+        end = cleaned.rfind(" ", start, start + limit + 1)
+        if end <= start:
+            end = start + limit
+        chunk = cleaned[start:end].strip()
+        if chunk:
+            chunks.append(chunk)
+        start = end + (1 if end < len(cleaned) and cleaned[end] == " " else 0)
+    return chunks
 
 
 def split_into_sentences(text: str) -> list[str]:
@@ -375,60 +398,158 @@ class PodcastTurn:
     text: str
 
 
+_PODCAST_TEMPLATES: dict[str, dict[str, str]] = {
+    "hi": {
+        "intro": "अक्षरा पॉडकास्ट में आपका स्वागत है। आज हम '{title}' को समझेंगे।",
+        "heading": "अगला विषय: {text}। यह क्यों महत्वपूर्ण है?",
+        "equation": "इस सूत्र को देखें: {text}। यह आसपास के विचार का सटीक संबंध दिखाता है।",
+        "table": "तालिका की तुलना करने पर हर विन्यास परिवर्तन से समझ में सीधा अंतर आता है।",
+        "turn": "मुख्य बिंदु: {text}",
+    },
+    "ta": {
+        "intro": "அக்ஷரா பாட்காஸ்டுக்கு வரவேற்கிறோம். இன்று '{title}' பற்றிப் பார்ப்போம்.",
+        "heading": "அடுத்த பகுதி: {text}. இது ஏன் முக்கியம்?",
+        "equation": "இந்தச் சூத்திரத்தைப் பாருங்கள்: {text}. இது தொடர்புடைய கருத்தின் துல்லியமான உறவைக் காட்டுகிறது.",
+        "table": "அட்டவணையை ஒப்பிடுகையில் ஒவ்வொரு வடிவமைப்பு மாற்றமும் புரிதலை நேரடியாக மாற்றுகிறது.",
+        "turn": "முக்கியக் கருத்து: {text}",
+    },
+    "te": {
+        "intro": "అక్షర పాడ్‌కాస్ట్‌కు స్వాగతం. ఈరోజు '{title}' ను అర్థం చేసుకుందాం.",
+        "heading": "తదుపరి విభాగం: {text}. ఇది ఎందుకు ముఖ్యం?",
+        "equation": "ఈ సూత్రాన్ని చూడండి: {text}. ఇది చుట్టుపక్కల వివరణతో ఖచ్చితమైన సంబంధాన్ని చూపిస్తుంది.",
+        "table": "పట్టికను పోల్చితే ప్రతి లేఅవుట్ మార్పు అవగాహనను నేరుగా ప్రభావితం చేస్తుంది.",
+        "turn": "ముఖ్యాంశం: {text}",
+    },
+    "bn": {
+        "intro": "অক্ষরা পডকাস্টে স্বাগতম। আজ আমরা '{title}' আলোচনা করব।",
+        "heading": "পরবর্তী অংশ: {text}। এটি কেন গুরুত্বপূর্ণ?",
+        "equation": "এই সূত্রটি দেখুন: {text}। এটি পাশের ধারণার সঠিক সম্পর্ক প্রকাশ করে।",
+        "table": "সারণি তুলনা করলে প্রতিটি বিন্যাস পরিবর্তনে বোঝার স্পষ্ট পার্থক্য দেখা যায়।",
+        "turn": "মূল কথা: {text}",
+    },
+    "mr": {
+        "intro": "अक्षरा पॉडकास्टमध्ये स्वागत आहे. आज आपण '{title}' समजून घेणार आहोत.",
+        "heading": "पुढील भाग: {text}. हे का महत्त्वाचे आहे?",
+        "equation": "हे सूत्र पाहा: {text}. ते लगतच्या मुद्द्यांचा नेमका संबंध दाखवते.",
+        "table": "तक्त्याची तुलना केल्यास प्रत्येक मांडणीतील बदलामुळे आकलन थेट बदलते.",
+        "turn": "मुख्य मुद्दा: {text}",
+    },
+    "gu": {
+        "intro": "અક્ષરા પોડકાસ્ટમાં આપનું સ્વાગત છે. આજે આપણે '{title}' સમજીશું.",
+        "heading": "આગળનો વિભાગ: {text}. આ કેમ મહત્વપૂર્ણ છે?",
+        "equation": "આ સૂત્ર જુઓ: {text}. તે આસપાસના વિચારોનો ચોક્કસ સંબંધ દર્શાવે છે.",
+        "table": "કોષ્ટકની સરખામણી કરતાં દરેક ગોઠવણીનો ફેરફાર સમજણને સીધો બદલે છે.",
+        "turn": "મુખ્ય મુદ્દો: {text}",
+    },
+    "kn": {
+        "intro": "ಅಕ್ಷರ ಪಾಡ್‌ಕಾಸ್ಟ್‌ಗೆ ಸ್ವಾಗತ. ಇಂದು '{title}' ಬಗ್ಗೆ ತಿಳಿದುಕೊಳ್ಳೋಣ.",
+        "heading": "ಮುಂದಿನ ಭಾಗ: {text}. ಇದು ಏಕೆ ಮುಖ್ಯ?",
+        "equation": "ಈ ಸೂತ್ರವನ್ನು ನೋಡಿ: {text}. ಇದು ಸುತ್ತಲಿನ ವಿವರಣೆಯ ನಿಖರ ಸಂಬಂಧವನ್ನು ತೋರಿಸುತ್ತದೆ.",
+        "table": "ಕೋಷ್ಟಕವನ್ನು ಹೋಲಿಸಿದರೆ ಪ್ರತಿಯೊಂದು ವಿನ್ಯಾಸ ಬದಲಾವಣೆಯೂ ಗ್ರಹಿಕೆಯನ್ನು ನೇರವಾಗಿ ಬದಲಿಸುತ್ತದೆ.",
+        "turn": "ಮುಖ್ಯ ಅಂಶ: {text}",
+    },
+    "pa": {
+        "intro": "ਅਕਸ਼ਰਾ ਪੌਡਕਾਸਟ ਵਿੱਚ ਤੁਹਾਡਾ ਸੁਆਗਤ ਹੈ। ਅੱਜ ਅਸੀਂ '{title}' ਸਮਝਾਂਗੇ।",
+        "heading": "ਅਗਲਾ ਹਿੱਸਾ: {text}। ਇਹ ਕਿਉਂ ਮਹੱਤਵਪੂਰਨ ਹੈ?",
+        "equation": "ਇਹ ਸੂਤਰ ਵੇਖੋ: {text}। ਇਹ ਆਲੇ-ਦੁਆਲੇ ਦੇ ਵਿਚਾਰ ਦਾ ਸਹੀ ਸਬੰਧ ਦਰਸਾਉਂਦਾ ਹੈ।",
+        "table": "ਸਾਰਣੀ ਦੀ ਤੁਲਨਾ ਕਰਨ ਨਾਲ ਹਰ ਬਦਲਾਅ ਸਮਝ ਨੂੰ ਸਿੱਧਾ ਪ੍ਰਭਾਵਿਤ ਕਰਦਾ ਹੈ।",
+        "turn": "ਮੁੱਖ ਨੁਕਤਾ: {text}",
+    },
+    "ml": {
+        "intro": "അക്ഷര പോഡ്‌കാസ്റ്റിലേക്ക് സ്വാഗതം. ഇന്ന് '{title}' നമുക്ക് മനസ്സിലാക്കാം.",
+        "heading": "അടുത്ത ഭാഗം: {text}. ഇത് എന്തുകൊണ്ട് പ്രധാനമാണ്?",
+        "equation": "ഈ സൂത്രവാക്യം നോക്കൂ: {text}. ഇത് ചുറ്റുമുള്ള ആശയത്തിന്റെ കൃത്യമായ ബന്ധം കാണിക്കുന്നു.",
+        "table": "പട്ടിക താരതമ്യം ചെയ്യുമ്പോൾ ഓരോ മാറ്റവും ധാരണയെ നേരിട്ട് സ്വാധീനിക്കുന്നു.",
+        "turn": "പ്രധാന ആശയം: {text}",
+    },
+    "or": {
+        "intro": "ଅକ୍ଷରା ପଡକାଷ୍ଟକୁ ସ୍ୱାଗତ। ଆଜି ଆମେ '{title}' ବୁଝିବା।",
+        "heading": "ପରବର୍ତ୍ତୀ ଅଂଶ: {text}। ଏହା କାହିଁକି ଗୁରୁତ୍ୱପୂର୍ଣ୍ଣ?",
+        "equation": "ଏହି ସୂତ୍ରଟି ଦେଖନ୍ତୁ: {text}। ଏହା ନିକଟସ୍ଥ ଧାରଣାର ସଠିକ୍ ସମ୍ପର୍କ ଦର୍ଶାଏ।",
+        "table": "ସାରଣୀ ତୁଳନା କଲେ ପ୍ରତ୍ୟେକ ପରିବର୍ତ୍ତନ ବୁଝାମଣାକୁ ସିଧାସଳଖ ପ୍ରଭାବିତ କରେ।",
+        "turn": "ମୁଖ୍ୟ ବିଷୟ: {text}",
+    },
+    "sa": {
+        "intro": "अक्षरा-प्रसारणे स्वागतम्। अद्य वयं '{title}' इति अवगमिष्यामः।",
+        "heading": "अग्रिमः विषयः: {text}। किमर्थमिदं महत्त्वपूर्णम्?",
+        "equation": "इदं सूत्रं पश्यत: {text}। एतत् सन्दर्भगतं सटीकं सम्बन्धं दर्शयति।",
+        "table": "सारणीतुलनया प्रत्येकं विन्यासपरिवर्तनं बोधं साक्षात् प्रभावयति।",
+        "turn": "मुख्यः विषयः: {text}",
+    },
+}
+
+
 def build_podcast_script(
     document_title: str,
     blocks: list[ContentBlock],
     *,
     language: str,
     code_mix: bool,
+    source_language: str = "en",
 ) -> list[PodcastTurn]:
     """Build a strictly grounded 2-host conversational breakdown citing chapter blocks."""
     turns: list[PodcastTurn] = []
     if not blocks:
         return turns
 
+    lang_base = language.lower().split("-")[0]
+    if lang_base == "od":
+        lang_base = "or"
+    src_base = source_language.lower().split("-")[0]
+    native = None if (code_mix or lang_base == "en" or src_base == "en") else _PODCAST_TEMPLATES.get(lang_base)
+    non_english_untemplated = not code_mix and lang_base != "en" and src_base != "en" and native is None
+
     first = blocks[0]
-    intro_host = (
-        f"Aaj hum '{document_title}' ko breakdown kar rahe hain — ready?"
-        if code_mix
-        else f"Welcome to Akshara Podcast. Today we unpack '{document_title}'."
-    )
+    if code_mix:
+        intro_host = f"Aaj hum '{document_title}' ko breakdown kar rahe hain — ready?"
+    elif native:
+        intro_host = native["intro"].format(title=document_title)
+    elif non_english_untemplated:
+        intro_host = document_title
+    else:
+        intro_host = f"Welcome to Akshara Podcast. Today we unpack '{document_title}'."
     turns.append(PodcastTurn(block_id=first.block_id, speaker="Host", text=intro_host))
 
-    for idx, blk in enumerate(blocks[:10]):
+    for idx, blk in enumerate(blocks):
         excerpt = " ".join(blk.text.split())
         if len(excerpt) > 190:
             excerpt = excerpt[:187].rsplit(" ", 1)[0] + "…"
         if blk.type == "heading":
-            turns.append(
-                PodcastTurn(
-                    block_id=blk.block_id,
-                    speaker="Host",
-                    text=f"Next section: {excerpt}. Why does this matter?",
-                )
+            text = (
+                native["heading"].format(text=excerpt)
+                if native
+                else excerpt if non_english_untemplated
+                else f"Next section: {excerpt}. Why does this matter?"
             )
+            turns.append(PodcastTurn(block_id=blk.block_id, speaker="Host", text=text))
         elif blk.type == "equation":
-            turns.append(
-                PodcastTurn(
-                    block_id=blk.block_id,
-                    speaker="Explainer",
-                    text=f"Look at this formula in {blk.block_id}: {excerpt}. It captures the exact relationship described right beside it.",
-                )
+            text = (
+                native["equation"].format(text=excerpt)
+                if native
+                else excerpt if non_english_untemplated
+                else f"Look at this formula in {blk.block_id}: {excerpt}. It captures the exact relationship described right beside it."
             )
+            turns.append(PodcastTurn(block_id=blk.block_id, speaker="Explainer", text=text))
         elif blk.type == "table":
-            turns.append(
-                PodcastTurn(
-                    block_id=blk.block_id,
-                    speaker="Explainer",
-                    text=f"Comparing the table in {blk.block_id}, each layout change directly shifts comprehension.",
-                )
+            text = (
+                native["table"]
+                if native
+                else excerpt if non_english_untemplated
+                else f"Comparing the table in {blk.block_id}, each layout change directly shifts comprehension."
             )
+            turns.append(PodcastTurn(block_id=blk.block_id, speaker="Explainer", text=text))
         else:
             speaker = "Explainer" if idx % 2 == 0 else "Host"
-            prefix = f"Simple takeaway from {blk.block_id}: " if code_mix else f"According to {blk.block_id}: "
-            turns.append(PodcastTurn(block_id=blk.block_id, speaker=speaker, text=f"{prefix}{excerpt}"))
+            if code_mix:
+                text = f"Simple takeaway from {blk.block_id}: {excerpt}"
+            elif native:
+                text = native["turn"].format(text=excerpt)
+            elif non_english_untemplated:
+                text = excerpt
+            else:
+                text = f"According to {blk.block_id}: {excerpt}"
+            turns.append(PodcastTurn(block_id=blk.block_id, speaker=speaker, text=text))
 
-    _ = language
     return turns
 
 
@@ -804,6 +925,39 @@ class VoicePipelineService:
         filename = f"ch{chapter_index:02d}_{mode}_{safe_lang}_{suffix}_localized.wav"
         out_path = self.audio_dir(document_id) / filename
 
+        def _translate_text(value: str, *, src: str, tgt: str) -> str:
+            pieces = []
+            for chunk in _split_translation_chunks(value, 1800):
+                translated = _run_async(self._translator.translate_text(
+                    chunk, source_language=src, target_language=tgt,
+                ))
+                if not translated.strip():
+                    raise ValueError("Narration translation returned no text.")
+                pieces.append(translated)
+            return " ".join(pieces)
+
+        source = source_language.lower().split("-")[0]
+        if source == "und":
+            source = "en"
+        target = language.lower().split("-")[0]
+        translate_entries = bool(self._translator and source != target)
+        podcast_blocks = blocks
+        if mode == "podcast" and self._translator and source != "en":
+            # Avoid passing non-English source blocks to Translate tagged as English.
+            if source != target:
+                localized_blocks = []
+                total_blocks = max(1, len(blocks))
+                for idx, blk in enumerate(blocks, start=1):
+                    text = (
+                        _translate_text(blk.text, src=source, tgt=target)
+                        if any(c.isalpha() for c in blk.text)
+                        else blk.text
+                    )
+                    localized_blocks.append(blk.model_copy(update={"text": text}))
+                    report("generating", 10 + int(30 * idx / total_blocks))
+                podcast_blocks = localized_blocks
+            translate_entries = False
+
         entries_meta: list[tuple[str, int, str, str]] = []
         if mode == "verbatim":
             for blk in blocks:
@@ -812,29 +966,17 @@ class VoicePipelineService:
                     entries_meta.append((blk.block_id, s_idx, sentence, "Narrator"))
         else:
             turns = build_podcast_script(
-                document_title, blocks, language=language, code_mix=code_mix
+                document_title, podcast_blocks, language=language, code_mix=code_mix, source_language=source,
             )
             for t_idx, turn in enumerate(turns):
                 entries_meta.append((turn.block_id, t_idx, turn.text, turn.speaker))
 
         # Localize before synthesis so the highlighted text matches the spoken words.
-        source = source_language.lower().split("-")[0]
-        if mode == "podcast" or source == "und":
-            source = "en"
-        target = language.lower().split("-")[0]
-        if self._translator and source != target:
+        if translate_entries:
             localized = []
             for bid, index, text, speaker in entries_meta:
                 if any(c.isalpha() for c in text):
-                    pieces = []
-                    for start in range(0, len(text), 1800):
-                        translated = _run_async(self._translator.translate_text(
-                            text[start:start + 1800], source_language=source, target_language=target,
-                        ))
-                        if not translated.strip():
-                            raise ValueError("Narration translation returned no text.")
-                        pieces.append(translated)
-                    text = " ".join(pieces)
+                    text = _translate_text(text, src=source, tgt=target)
                 localized.append((bid, index, text, speaker))
                 report("generating", 10 + int(30 * len(localized) / len(entries_meta)))
             entries_meta = localized

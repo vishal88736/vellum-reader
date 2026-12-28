@@ -16,23 +16,107 @@ SchemaT = TypeVar("SchemaT", bound=BaseModel)
 
 SARVAM_API_BASE = "https://api.sarvam.ai"
 
-BCP47_LOCALE: dict[str, str] = {
-    "hi": "hi-IN",
+TRANSLATE_BCP47: dict[str, str] = {
+    "as": "as-IN",
     "bn": "bn-IN",
+    "brx": "brx-IN",
+    "doi": "doi-IN",
+    "en": "en-IN",
+    "gu": "gu-IN",
+    "hi": "hi-IN",
+    "kn": "kn-IN",
+    "kok": "kok-IN",
+    "ks": "ks-IN",
+    "mai": "mai-IN",
+    "ml": "ml-IN",
+    "mni": "mni-IN",
+    "mr": "mr-IN",
+    "ne": "ne-IN",
+    "od": "od-IN",
+    "or": "od-IN",
+    "pa": "pa-IN",
+    "sa": "sa-IN",
+    "sat": "sat-IN",
+    "sd": "sd-IN",
     "ta": "ta-IN",
     "te": "te-IN",
-    "mr": "mr-IN",
-    "gu": "gu-IN",
-    "kn": "kn-IN",
-    "ml": "ml-IN",
-    "pa": "pa-IN",
-    "or": "od-IN",
-    "sa": "hi-IN",
-    "en": "en-IN",
+    "ur": "ur-IN",
     "hi-en": "hi-IN",
     "en-hi": "hi-IN",
     "enhi": "hi-IN",
 }
+
+# Live-verified Bulbul v4 Flash locales (ur-IN requires bulbul:v3; as-IN requires beta access).
+TTS_BCP47: dict[str, str] = {
+    "bn": "bn-IN",
+    "en": "en-IN",
+    "gu": "gu-IN",
+    "hi": "hi-IN",
+    "kn": "kn-IN",
+    "ml": "ml-IN",
+    "mr": "mr-IN",
+    "od": "od-IN",
+    "or": "od-IN",
+    "pa": "pa-IN",
+    "sa": "hi-IN",  # Devanagari pronunciation fallback (no dedicated sa-IN TTS locale)
+    "ta": "ta-IN",
+    "te": "te-IN",
+    "hi-en": "hi-IN",
+    "en-hi": "hi-IN",
+    "enhi": "hi-IN",
+}
+
+STT_BCP47: dict[str, str] = {
+    **TRANSLATE_BCP47,
+    "sa": "hi-IN",
+}
+
+BCP47_LOCALE: dict[str, str] = dict(TRANSLATE_BCP47)
+
+
+def resolve_bcp47(
+    language: str | None,
+    table: dict[str, str],
+    *,
+    endpoint: str,
+    default: str | None = None,
+) -> str:
+    """Resolve an ISO or BCP-47 language code explicitly; never silently fall back to Hindi."""
+    if not language or not language.strip():
+        if default is not None:
+            return default
+        raise ValueError(f"Language code is required for {endpoint}.")
+    norm = language.strip().lower().replace("_", "-")
+    if norm in table:
+        return table[norm]
+    if "-" in norm:
+        base, region = norm.split("-", 1)
+        if region == "in" and base in table:
+            return table[base]
+    supported = ", ".join(sorted({k for k in table if "-" not in k and k not in {"od", "enhi"}}))
+    raise ValueError(f"Unsupported language '{language}' for {endpoint}. Supported: {supported}.")
+
+
+def _split_translation_chunks(text: str, limit: int = 1800) -> list[str]:
+    cleaned = text.strip()
+    if len(cleaned) <= limit:
+        return [cleaned] if cleaned else []
+    chunks: list[str] = []
+    start = 0
+    while start < len(cleaned):
+        if len(cleaned) - start <= limit:
+            tail = cleaned[start:].strip()
+            if tail:
+                chunks.append(tail)
+            break
+        end = cleaned.rfind(" ", start, start + limit + 1)
+        if end <= start:
+            end = start + limit
+        chunk = cleaned[start:end].strip()
+        if chunk:
+            chunks.append(chunk)
+        start = end + (1 if end < len(cleaned) and cleaned[end] == " " else 0)
+    return chunks
 
 DEFAULT_BULBUL_V4_SPEAKERS: dict[str, str] = {
     "hi-IN": "aparna_hi_customer",
@@ -75,14 +159,7 @@ class SarvamProvider:
         return {"api-subscription-key": self._api_key}
 
     def _to_bcp47(self, language: str | None, *, default: str = "en-IN") -> str:
-        if not language:
-            return default
-        norm = language.strip().lower().replace("_", "-")
-        if norm in {"hi-en", "en-hi", "enhi"}:
-            return "hi-IN"
-        if "-" in norm:
-            return language
-        return BCP47_LOCALE.get(norm, default)
+        return resolve_bcp47(language, STT_BCP47, endpoint="Sarvam API", default=default)
 
     async def generate_json(
         self,
@@ -200,19 +277,28 @@ class SarvamProvider:
         source_language: str,
         target_language: str,
     ) -> str:
+        src_bcp47 = resolve_bcp47(source_language, TRANSLATE_BCP47, endpoint="Sarvam Translate")
+        tgt_bcp47 = resolve_bcp47(target_language, TRANSLATE_BCP47, endpoint="Sarvam Translate")
+        cleaned = text.strip()
+        if not cleaned or src_bcp47 == tgt_bcp47:
+            return cleaned
+        chunks = _split_translation_chunks(cleaned, 1800)
+        pieces: list[str] = []
         async with httpx.AsyncClient(timeout=20.0, transport=self._transport) as client:
-            resp = await client.post(
-                f"{self._base_url}/translate",
-                headers={**self._headers(), "Content-Type": "application/json"},
-                json={
-                    "input": text[:2000],
-                    "source_language_code": "sa-IN" if source_language == "sa" else self._to_bcp47(source_language),
-                    "target_language_code": "sa-IN" if target_language == "sa" else self._to_bcp47(target_language, default="hi-IN"),
-                    "model": "sarvam-translate:v1",
-                },
-            )
-            resp.raise_for_status()
-            return str(resp.json().get("translated_text", "")).strip()
+            for chunk in chunks:
+                resp = await client.post(
+                    f"{self._base_url}/translate",
+                    headers={**self._headers(), "Content-Type": "application/json"},
+                    json={
+                        "input": chunk,
+                        "source_language_code": src_bcp47,
+                        "target_language_code": tgt_bcp47,
+                        "model": "sarvam-translate:v1",
+                    },
+                )
+                resp.raise_for_status()
+                pieces.append(str(resp.json().get("translated_text", "")).strip())
+        return " ".join(p for p in pieces if p).strip()
 
     async def extract_page_blocks(
         self,
@@ -291,9 +377,9 @@ class SarvamProvider:
         language: str,
         voice_id: str | None = None,
     ) -> tuple[bytes, list[AlignmentSpan]]:
-        norm = language.lower()
+        norm = language.strip().lower().replace("_", "-")
         is_codemix = norm in {"hi-en", "en-hi", "enhi"}
-        bcp47 = BCP47_LOCALE.get(norm.split("-")[0] if not is_codemix else norm, "hi-IN")
+        bcp47 = resolve_bcp47(language, TTS_BCP47, endpoint="Sarvam Bulbul v4 Flash TTS")
         speaker = voice_id or (
             DEFAULT_BULBUL_V4_SPEAKERS["enhi"]
             if is_codemix
@@ -353,9 +439,9 @@ class SarvamProvider:
         filename: str = "clip.wav",
         content_type: str = "audio/wav",
     ) -> str:
-        norm = (language_hint or "hi").lower()
+        norm = (language_hint or "hi").strip().lower().replace("_", "-")
         is_codemix = norm in {"hi-en", "en-hi", "enhi"}
-        bcp47 = BCP47_LOCALE.get(norm if is_codemix else norm.split("-")[0], "hi-IN")
+        bcp47 = resolve_bcp47(language_hint or "hi", STT_BCP47, endpoint="Sarvam Saaras v4 STT")
         data = {
             "model": "saaras:v4",
             "mode": "codemix" if is_codemix else "transcribe",

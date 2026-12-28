@@ -5,10 +5,10 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Query, Request, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
-from providers.sarvam import SarvamProvider
+from providers.sarvam import SarvamProvider, TTS_BCP47, resolve_bcp47
 from schemas.voice import (
     AskAkshuRequest,
     AskAkshuResponse,
@@ -149,6 +149,18 @@ async def generate_chapter_audio(
             detail=f"No content blocks found for chapter {chapter_index}.",
         )
 
+    lang_key = (
+        "hi-en"
+        if payload.code_mix and payload.language.strip().lower().split("-")[0] in {"hi", "en"}
+        else payload.language
+    )
+    selected_tts = request.app.state.provider_registry.tts_router.select_provider(lang_key)
+    if isinstance(selected_tts, SarvamProvider):
+        try:
+            resolve_bcp47(lang_key, TTS_BCP47, endpoint="Sarvam Bulbul v4 Flash TTS")
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
     # Only reuse localized tracks. Older URLs may contain source-language speech.
     existing = store.get_audio_job(
         document_id, chapter_index, mode=payload.mode,
@@ -156,9 +168,9 @@ async def generate_chapter_audio(
     )
     if existing and existing.status == "ready" and existing.track:
         track = existing.track
-        path = _get_voice(request).audio_dir(document_id) / Path(track.audio_url).name
+        path = _get_voice(request).storage_dir / "documents" / document_id / "audio" / Path(track.audio_url).name
         if (not track.fallback_used and track.provider != "fallback-synth"
-                and path.name.endswith("_localized.wav") and path.is_file()):
+                and path.name.endswith("_localized.wav") and request.app.state.artifacts.available(path)):
             return existing
 
     job, started = store.start_audio_job(
@@ -234,7 +246,7 @@ async def get_audio_file(
     request: Request,
     document_id: str,
     filename: str,
-) -> FileResponse:
+) -> Response:
     safe_name = Path(filename).name
     if document_id in {".", ".."} or safe_name != filename or ".." in filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid audio filename.")
