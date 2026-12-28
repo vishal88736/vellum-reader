@@ -1,30 +1,18 @@
-import { AkshuMascot } from "@akshara/akshu";
-import { colors, fontFamilies } from "@akshara/tokens";
+import { useEffect, useState } from "react";
+import { colors } from "@akshara/tokens";
 import { Tabs, usePathname, useRouter, type Href } from "expo-router";
-import { Platform, Pressable, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { Platform, Pressable, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
   BookOpenIcon,
   BookmarkIcon,
   HeadphonesIcon,
   LibraryIcon,
-  PanelLeftIcon,
-  SparkleIcon,
+  SearchIcon,
 } from "@/components/Icons";
+import { AksharaBrand, sansFont } from "@/components/StorybookArt";
 import { MiniPlayer } from "@/components/audio/MiniPlayer";
 import { useAksharaStore } from "@/lib/store";
-
-const sansFont = Platform.select({
-  ios: fontFamilies.sans.native,
-  android: fontFamilies.sans.android,
-  default: fontFamilies.sans.web,
-});
-
-const serifFont = Platform.select({
-  ios: fontFamilies.serif.native,
-  android: fontFamilies.serif.android,
-  default: fontFamilies.serif.web,
-});
 
 interface NavItem {
   name: "index" | "reader" | "audio" | "vault";
@@ -37,7 +25,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   {
     name: "index",
-    label: "Today",
+    label: "Home",
     href: "/",
     match: (p) => p === "/" || p === "/index",
     Icon: BookOpenIcon,
@@ -58,226 +46,138 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     name: "vault",
-    label: "Vault",
+    label: "Marks",
     href: "/vault",
     match: (p) => p.startsWith("/vault"),
     Icon: BookmarkIcon,
   },
 ];
 
-const GLASS_SHADOW = Platform.select<ViewStyle>({
-  web: {
-    boxShadow: "0 12px 32px rgba(26,25,22,0.10), 0 2px 6px rgba(26,25,22,0.05)",
-    backdropFilter: "blur(18px)",
-    WebkitBackdropFilter: "blur(18px)",
-  } as ViewStyle,
-  default: {
-    shadowColor: "#1A1916",
-    shadowOpacity: 0.1,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 6,
-  },
-});
-
 export default function TabsLayout() {
   const { width } = useWindowDimensions();
-  const isWide = width >= 768;
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
+  // Render mobile shell during SSR so static HTML matches initial hydration (zero React #418).
+  const isWide = hydrated && width >= 768;
   const pathname = usePathname();
   const router = useRouter();
-
-  const collapsed = useAksharaStore((s) => s.sidebarCollapsed);
-  const toggleSidebar = useAksharaStore((s) => s.toggleSidebar);
   const vaultCount = useAksharaStore((s) => s.vaultItems.length);
 
   if (isWide) {
     return (
-      <View style={{ flex: 1, flexDirection: "row", backgroundColor: colors.parchment }}>
-        {/* Quiet warm-ivory editorial left rail matching uploaded screenshots */}
+      <View style={{ flex: 1, backgroundColor: colors.parchment }}>
+        {/* Storybook Forest Horizontal Top Navbar matching reference web layout */}
         <View
+          className="flex-row items-center justify-between"
           style={{
-            width: collapsed ? 76 : 244,
-            backgroundColor: "#F5F0E6",
-            borderRightWidth: 1,
-            borderRightColor: "#EAE3D5",
-            paddingVertical: 22,
-            paddingHorizontal: collapsed ? 12 : 18,
-            justifyContent: "space-between",
+            height: 62,
+            paddingHorizontal: 32,
+            backgroundColor: colors.surface,
+            borderBottomWidth: 1,
+            borderBottomColor: "#E6DEC9",
           }}
         >
-          <View style={{ gap: 26 }}>
-            {/* Wordmark + collapse */}
-            <View
-              className="flex-row items-center justify-between"
-              style={{ paddingHorizontal: 4 }}
-            >
-              {!collapsed && (
-                <View className="flex-row items-center gap-2.5">
-                  <AkshuMascot state="idle" size={32} animated={false} />
-                  <View>
-                    <Text
-                      style={{
-                        fontFamily: serifFont,
-                        fontSize: 21,
-                        fontWeight: "700",
-                        color: colors.ink,
-                        letterSpacing: -0.4,
-                        lineHeight: 24,
-                      }}
-                    >
-                      Akshara
-                    </Text>
-                    <Text
-                      style={{
-                        fontFamily: sansFont,
-                        fontSize: 9.5,
-                        fontWeight: "600",
-                        color: colors.mutedInk,
-                        letterSpacing: 1.1,
-                      }}
-                    >
-                      अक्षरा · READER
-                    </Text>
-                  </View>
-                </View>
-              )}
-              <Pressable
-                onPress={toggleSidebar}
-                accessibilityRole="button"
-                accessibilityLabel={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-                style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 17,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: "rgba(255,253,249,0.85)",
-                  borderWidth: 1,
-                  borderColor: "#E6DED0",
-                }}
-              >
-                <PanelLeftIcon size={16} color={colors.teal} />
-              </Pressable>
-            </View>
+          <Pressable
+            onPress={() => router.navigate("/")}
+            accessibilityRole="link"
+            accessibilityLabel="Akshara home"
+          >
+            <AksharaBrand size="sm" />
+          </Pressable>
 
-            {/* Primary destinations with soft sage active pill */}
-            <View style={{ gap: 5 }}>
-              {NAV_ITEMS.map(({ name, label, href, match, Icon }) => {
-                const active = match(pathname);
-                return (
-                  <Pressable
-                    key={name}
-                    onPress={() => router.replace(href)}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: active }}
-                    className="flex-row items-center gap-3"
+          <View className="flex-row items-center gap-7" style={{ height: "100%" }}>
+            {NAV_ITEMS.map(({ name, label, href, match }) => {
+              const active = match(pathname);
+              return (
+                <Pressable
+                  key={name}
+                  onPress={() => router.navigate(href)}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  style={{
+                    height: "100%",
+                    justifyContent: "center",
+                    borderBottomWidth: 2.5,
+                    borderBottomColor: active ? colors.forest : "transparent",
+                    paddingHorizontal: 2,
+                  }}
+                >
+                  <Text
                     style={{
-                      minHeight: 44,
-                      paddingVertical: 10,
-                      paddingHorizontal: collapsed ? 0 : 14,
-                      justifyContent: collapsed ? "center" : "flex-start",
-                      borderRadius: 999,
-                      backgroundColor: active ? "#DCE4E0" : "transparent",
+                      fontFamily: sansFont,
+                      fontSize: 14.5,
+                      fontWeight: active ? "700" : "500",
+                      color: active ? colors.forest : colors.ink,
                     }}
                   >
-                    <Icon
-                      size={19}
-                      color={active ? colors.teal : colors.mutedInk}
-                      strokeWidth={active ? 2.15 : 1.7}
-                    />
-                    {!collapsed && (
-                      <Text
-                        style={{
-                          flex: 1,
-                          fontFamily: sansFont,
-                          fontSize: 14,
-                          fontWeight: active ? "700" : "500",
-                          color: active ? colors.tealDark : colors.ink,
-                        }}
-                      >
-                        {label}
-                      </Text>
-                    )}
-                    {!collapsed && name === "vault" && vaultCount > 0 && (
-                      <View
-                        style={{
-                          paddingHorizontal: 8,
-                          paddingVertical: 2,
-                          borderRadius: 999,
-                          backgroundColor: active ? colors.teal : "#E8E0D2",
-                        }}
-                      >
-                        <Text
-                          style={{
-                            fontFamily: sansFont,
-                            fontSize: 10.5,
-                            fontWeight: "700",
-                            color: active ? colors.surface : colors.ink,
-                          }}
-                        >
-                          {vaultCount}
-                        </Text>
-                      </View>
-                    )}
-                  </Pressable>
-                );
-              })}
-            </View>
+                    {label}
+                    {name === "vault" && vaultCount > 0 ? ` (${vaultCount})` : ""}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
 
-          {/* Subtle footer link */}
-          <Pressable
-            onPress={() => router.push("/dev/akshu")}
-            className="flex-row items-center gap-2.5"
-            style={{
-              minHeight: 40,
-              paddingVertical: 8,
-              paddingHorizontal: collapsed ? 0 : 14,
-              justifyContent: collapsed ? "center" : "flex-start",
-              borderRadius: 999,
-              backgroundColor: "rgba(255,253,249,0.7)",
-              borderWidth: 1,
-              borderColor: "#E8E1D4",
-            }}
-          >
-            <SparkleIcon size={14} color={colors.terracotta} />
-            {!collapsed && (
-              <Text
-                style={{
-                  fontFamily: sansFont,
-                  fontSize: 12,
-                  fontWeight: "600",
-                  color: colors.mutedInk,
-                }}
-              >
-                Akshu Lab
-              </Text>
-            )}
-          </Pressable>
-        </View>
-
-        {/* Centered Editorial Workspace + Floating Mini-Player */}
-        <View style={{ flex: 1, backgroundColor: colors.parchment }}>
-          <View style={{ flex: 1 }}>
-            <Tabs
-              screenOptions={{
-                headerShown: false,
-                tabBarStyle: { display: "none" },
+          <View className="flex-row items-center gap-3">
+            <Pressable
+              onPress={() => router.navigate("/reader")}
+              accessibilityRole="button"
+              accessibilityLabel="Search library"
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 18,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: colors.cardBg,
+                borderWidth: 1,
+                borderColor: "#E3DBC9",
               }}
             >
-              <Tabs.Screen name="index" options={{ title: "Today" }} />
-              <Tabs.Screen name="reader" options={{ title: "Library" }} />
-              <Tabs.Screen name="audio" options={{ title: "Audio" }} />
-              <Tabs.Screen name="vault" options={{ title: "Vault" }} />
-            </Tabs>
+              <SearchIcon size={17} color={colors.espresso} />
+            </Pressable>
+            <Pressable
+              onPress={() => router.navigate("/reader")}
+              accessibilityRole="button"
+              style={{
+                paddingHorizontal: 16,
+                height: 36,
+                borderRadius: 999,
+                borderWidth: 1.4,
+                borderColor: colors.forest,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: "transparent",
+              }}
+            >
+              <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: colors.forest }}>
+                Open Shelf
+              </Text>
+            </Pressable>
           </View>
-          <MiniPlayer />
         </View>
+
+        <View style={{ flex: 1 }}>
+          <Tabs
+            screenOptions={{
+              headerShown: false,
+              tabBarStyle: { display: "none" },
+            }}
+          >
+            <Tabs.Screen name="index" options={{ title: "Home" }} />
+            <Tabs.Screen name="reader" options={{ title: "Library" }} />
+            <Tabs.Screen name="audio" options={{ title: "Audio" }} />
+            <Tabs.Screen name="vault" options={{ title: "Marks" }} />
+          </Tabs>
+        </View>
+        <MiniPlayer />
       </View>
     );
   }
 
-  /* Mobile (< 768px): Floating frosted pill navigation dock matching uploaded screenshots */
+  /* Mobile (< 768px): Clean warm cream bottom tab bar matching Storybook Forest mobile mockups */
   return (
     <Tabs
       screenOptions={{ headerShown: false }}
@@ -294,26 +194,16 @@ export default function TabsLayout() {
           <MiniPlayer />
           <SafeAreaView
             edges={["bottom"]}
-            pointerEvents="box-none"
             style={{
-              paddingHorizontal: 16,
-              paddingBottom: 8,
+              backgroundColor: "rgba(255, 253, 248, 0.96)",
+              borderTopWidth: 1,
+              borderTopColor: "#E3DBC9",
+              paddingHorizontal: 8,
+              paddingTop: 6,
+              paddingBottom: Platform.OS === "ios" ? 4 : 8,
             }}
           >
-            <View
-              className="flex-row items-center justify-between"
-              style={[
-                {
-                  backgroundColor: "rgba(255, 253, 249, 0.88)",
-                  borderRadius: 999,
-                  paddingHorizontal: 8,
-                  paddingVertical: 6,
-                  borderWidth: 1,
-                  borderColor: "rgba(26, 25, 22, 0.08)",
-                },
-                GLASS_SHADOW,
-              ]}
-            >
+            <View className="flex-row items-center justify-around">
               {state.routes.map((route, index) => {
                 const meta = NAV_ITEMS.find((i) => i.name === route.name);
                 if (!meta) return null;
@@ -324,34 +214,33 @@ export default function TabsLayout() {
                   <Pressable
                     key={route.key}
                     onPress={() => {
-                      if (!isFocused) {
-                        router.navigate(meta.href);
-                      }
+                      if (!isFocused) router.navigate(meta.href);
                     }}
                     accessibilityRole="tab"
                     accessibilityState={{ selected: isFocused }}
                     style={{
                       flex: 1,
-                      minHeight: 46,
+                      minHeight: 44,
                       alignItems: "center",
                       justifyContent: "center",
                       gap: 2,
-                      borderRadius: 999,
-                      backgroundColor: isFocused ? "rgba(220, 228, 224, 0.92)" : "transparent",
-                      paddingVertical: 6,
+                      borderRadius: 14,
+                      backgroundColor: isFocused ? colors.sageWash : "transparent",
+                      paddingVertical: 5,
+                      marginHorizontal: 3,
                     }}
                   >
                     <Icon
                       size={19}
-                      color={isFocused ? colors.teal : colors.ink}
-                      strokeWidth={isFocused ? 2.15 : 1.75}
+                      color={isFocused ? colors.forest : colors.ink}
+                      strokeWidth={isFocused ? 2.1 : 1.7}
                     />
                     <Text
                       style={{
                         fontFamily: sansFont,
                         fontSize: 10.5,
                         fontWeight: isFocused ? "700" : "500",
-                        color: isFocused ? colors.teal : colors.ink,
+                        color: isFocused ? colors.forest : colors.ink,
                       }}
                     >
                       {meta.label}
@@ -364,10 +253,10 @@ export default function TabsLayout() {
         </View>
       )}
     >
-      <Tabs.Screen name="index" options={{ title: "Today" }} />
+      <Tabs.Screen name="index" options={{ title: "Home" }} />
       <Tabs.Screen name="reader" options={{ title: "Library" }} />
       <Tabs.Screen name="audio" options={{ title: "Audio" }} />
-      <Tabs.Screen name="vault" options={{ title: "Vault" }} />
+      <Tabs.Screen name="vault" options={{ title: "Marks" }} />
     </Tabs>
   );
 }

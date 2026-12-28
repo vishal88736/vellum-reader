@@ -4,7 +4,9 @@ import { colors, fontFamilies, lineHeights } from "@akshara/tokens";
 import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
 import { FallbackChip } from "@/components/FallbackChip";
 import { BookmarkIcon, CloseIcon, GlobeIcon } from "@/components/Icons";
+import { TranslateLanguagePicker } from "@/components/reader/LanguagePicker";
 import { translateBlockSelection } from "@/lib/api";
+import { getTranslateLanguage, normalizeTranslateCode } from "@/lib/languages";
 import { useAksharaStore } from "@/lib/store";
 
 export interface SelectionTarget {
@@ -15,6 +17,7 @@ export interface SelectionTarget {
   pageNumber?: number;
   sourceLanguage?: string;
   truncatedNote?: string;
+  isFullBlock?: boolean;
 }
 
 interface TranslatePopoverProps {
@@ -24,16 +27,8 @@ interface TranslatePopoverProps {
   isNight: boolean;
   onClose: () => void;
   onFallbackChange?: (used: boolean) => void;
+  onApplyInline?: (translatedText: string, languageCode: string) => void;
 }
-
-const TARGET_LANGS = [
-  { code: "hi", label: "HI" },
-  { code: "sa", label: "SA" },
-  { code: "ta", label: "TA" },
-  { code: "bn", label: "BN" },
-  { code: "te", label: "TE" },
-  { code: "en", label: "EN" },
-] as const;
 
 const sansFont = Platform.select({
   ios: fontFamilies.sans.native,
@@ -54,6 +49,7 @@ export function TranslatePopover({
   isNight,
   onClose,
   onFallbackChange,
+  onApplyInline,
 }: TranslatePopoverProps) {
   const targetLanguage = useAksharaStore((s) => s.targetLanguage);
   const setTargetLanguage = useAksharaStore((s) => s.setTargetLanguage);
@@ -62,7 +58,10 @@ export function TranslatePopover({
   const [result, setResult] = useState<TranslateBlockResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [appliedInline, setAppliedInline] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const activeLang = getTranslateLanguage(targetLanguage);
 
   useEffect(() => {
     if (!target) return;
@@ -71,17 +70,18 @@ export function TranslatePopover({
     setResult(null);
     setError(null);
     setSaved(false);
+    setAppliedInline(false);
     translateBlockSelection({
       documentId,
       blockId: target.blockId,
       selection: target.selection,
       sourceLanguage: target.sourceLanguage,
-      targetLanguage,
+      targetLanguage: activeLang.code,
     })
       .then((res) => {
         if (!alive) return;
         setResult(res);
-        onFallbackChange?.(Boolean(res.fallback_used));
+        onFallbackChange?.(Boolean(res.fallback_used || res.provider === "offline-fallback"));
       })
       .catch((err) => {
         if (alive) {
@@ -98,7 +98,7 @@ export function TranslatePopover({
     return () => {
       alive = false;
     };
-  }, [documentId, onFallbackChange, target, targetLanguage]);
+  }, [activeLang.code, documentId, onFallbackChange, target]);
 
   if (!target) return null;
 
@@ -107,6 +107,7 @@ export function TranslatePopover({
   const ink = isNight ? colors.nightInk : colors.ink;
   const muted = isNight ? "#A8A295" : colors.mutedInk;
   const border = isNight ? "#3A3832" : colors.ink;
+  const isMockOrOffline = result?.provider === "offline-fallback";
 
   const handleSave = () => {
     if (!result) return;
@@ -120,8 +121,8 @@ export function TranslatePopover({
       sourceText: result.source_text,
       translatedText: result.translated_text,
       contextSentence: target.contextSentence ?? result.source_text,
-      sourceLanguage: result.source_language,
-      targetLanguage: result.target_language,
+      sourceLanguage: normalizeTranslateCode(result.source_language),
+      targetLanguage: normalizeTranslateCode(result.target_language),
     });
     setSaved(true);
   };
@@ -138,7 +139,7 @@ export function TranslatePopover({
       }}
     >
       <View className="flex-row items-center justify-between gap-2">
-        <View className="flex-row items-center gap-1.5">
+        <View className="flex-row flex-wrap items-center gap-1.5" style={{ flex: 1 }}>
           <GlobeIcon size={14} color={colors.teal} />
           <Text
             style={{
@@ -149,11 +150,11 @@ export function TranslatePopover({
               color: colors.teal,
             }}
           >
-            BILINGUAL TRANSLATE
+            INLINE TRANSLATE · {activeLang.bcp47}
           </Text>
-          {(result?.fallback_used || result?.provider === "offline-fallback") && (
+          {(isMockOrOffline || result?.fallback_used) && (
             <FallbackChip
-              label={result.fallback_used ? "Fallback mode" : "Mock / Offline"}
+              label={isMockOrOffline ? "Mock / Offline" : "Fallback mode"}
               isNight={isNight}
             />
           )}
@@ -163,54 +164,38 @@ export function TranslatePopover({
         </Pressable>
       </View>
 
-      <View className="flex-row flex-wrap gap-1.5">
-        {TARGET_LANGS.map((lang) => {
-          const active = targetLanguage === lang.code;
-          return (
-            <Pressable
-              key={lang.code}
-              onPress={() => setTargetLanguage(lang.code)}
-              style={{
-                paddingHorizontal: 9,
-                paddingVertical: 4,
-                borderRadius: 999,
-                backgroundColor: active ? colors.teal : chipBg,
-              }}
-            >
-              <Text
-                style={{
-                  fontFamily: sansFont,
-                  fontSize: 11,
-                  fontWeight: "700",
-                  color: active ? colors.surface : muted,
-                }}
-              >
-                {lang.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <TranslateLanguagePicker
+        value={activeLang.code}
+        onChange={(code) => setTargetLanguage(normalizeTranslateCode(code))}
+        isNight={isNight}
+      />
 
-      <View style={{ backgroundColor: chipBg, borderRadius: 10, padding: 10, gap: 4 }}>
-        <Text style={{ fontFamily: sansFont, fontSize: 12, color: muted }}>
+      <View style={{ backgroundColor: chipBg, borderRadius: 10, padding: 10, gap: 6 }}>
+        <Text
+          numberOfLines={4}
+          style={{ fontFamily: sansFont, fontSize: 11.5, lineHeight: 16, color: muted }}
+        >
           {target.selection}
         </Text>
         {loading ? (
           <View className="flex-row items-center gap-2" style={{ paddingVertical: 4 }}>
             <ActivityIndicator size="small" color={colors.teal} />
             <Text style={{ fontFamily: sansFont, fontSize: 12, color: muted }}>
-              Translating…
+              Translating to {activeLang.label} ({activeLang.nativeLabel})…
             </Text>
           </View>
         ) : (
           <Text
+            selectable
+            accessibilityLabel={error ? "Translation error" : `Translated text in ${activeLang.label}`}
             style={{
               fontFamily: serifFont,
-              fontSize: 17,
-              lineHeight: Math.round(17 * lineHeights.indic),
+              fontSize: 16.5,
+              lineHeight: Math.round(16.5 * lineHeights.indic),
               fontWeight: "600",
-              color: ink,
+              color: error ? colors.terracotta : ink,
+              writingDirection: activeLang.rtl ? "rtl" : "ltr",
+              textAlign: activeLang.rtl ? "right" : "left",
             }}
           >
             {error ?? result?.translated_text}
@@ -219,7 +204,7 @@ export function TranslatePopover({
       </View>
 
       {target.truncatedNote && (
-        <Text style={{ fontFamily: sansFont, fontSize: 10, color: colors.terracotta }}>
+        <Text style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "600", color: colors.terracotta }}>
           {target.truncatedNote}
         </Text>
       )}
@@ -230,29 +215,70 @@ export function TranslatePopover({
         </Text>
       )}
 
-      <Pressable
-        onPress={handleSave}
-        disabled={loading || saved || !result}
-        className="flex-row items-center justify-center gap-2"
-        style={{
-          backgroundColor: saved ? colors.cardBg : colors.terracotta,
-          borderRadius: 999,
-          paddingVertical: 9,
-          paddingHorizontal: 14,
-        }}
-      >
-        <BookmarkIcon size={14} color={saved ? colors.teal : colors.surface} />
-        <Text
+      <View className="flex-row flex-wrap items-center gap-2">
+        {onApplyInline && (
+          <Pressable
+            onPress={() => {
+              if (!result) return;
+              onApplyInline(result.translated_text, activeLang.code);
+              setAppliedInline(true);
+            }}
+            disabled={loading || !result || Boolean(error)}
+            accessibilityRole="button"
+            accessibilityLabel="Flip passage in place"
+            style={{
+              flex: 1,
+              minWidth: 128,
+              backgroundColor: appliedInline ? (isNight ? "#243836" : "#DCE8E5") : colors.teal,
+              borderRadius: 999,
+              paddingVertical: 9,
+              paddingHorizontal: 14,
+              alignItems: "center",
+              opacity: loading || !result || Boolean(error) ? 0.5 : 1,
+            }}
+          >
+            <Text
+              style={{
+                fontFamily: sansFont,
+                fontSize: 12,
+                fontWeight: "700",
+                color: appliedInline ? (isNight ? colors.gold : colors.teal) : colors.surface,
+              }}
+            >
+              {appliedInline ? `Shown in ${activeLang.shortLabel}` : `Flip in place`}
+            </Text>
+          </Pressable>
+        )}
+
+        <Pressable
+          onPress={handleSave}
+          disabled={loading || saved || !result}
+          accessibilityRole="button"
+          accessibilityLabel="Save translation to Vault"
+          className="flex-row items-center justify-center gap-1.5"
           style={{
-            fontFamily: sansFont,
-            fontSize: 12,
-            fontWeight: "700",
-            color: saved ? colors.teal : colors.surface,
+            flex: 1,
+            minWidth: 120,
+            backgroundColor: saved ? colors.cardBg : colors.terracotta,
+            borderRadius: 999,
+            paddingVertical: 9,
+            paddingHorizontal: 14,
+            opacity: loading || !result ? 0.55 : 1,
           }}
         >
-          {saved ? "Saved to Vault" : "Save to Vault"}
-        </Text>
-      </Pressable>
+          <BookmarkIcon size={14} color={saved ? colors.teal : colors.surface} />
+          <Text
+            style={{
+              fontFamily: sansFont,
+              fontSize: 12,
+              fontWeight: "700",
+              color: saved ? colors.teal : colors.surface,
+            }}
+          >
+            {saved ? "Saved to Vault" : "Save to Vault"}
+          </Text>
+        </Pressable>
+      </View>
     </View>
   );
 }

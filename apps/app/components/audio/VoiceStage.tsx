@@ -23,6 +23,7 @@ import {
 } from "expo-audio";
 import {
   ActivityIndicator,
+  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -33,6 +34,7 @@ import {
   View,
   type ScrollViewInstance,
 } from "react-native";
+import { STORYBOOK_ASSETS, paperBlendStyle } from "@/components/StorybookArt";
 import { FallbackChip } from "@/components/FallbackChip";
 import { CloseIcon, PauseIcon, PlayIcon, SparkleIcon } from "@/components/Icons";
 import {
@@ -610,27 +612,82 @@ export function VoiceStage({
           </View>
         </View>
 
-        {/* Centerpiece: 180px Akshu Voice Stage */}
+        {/* Centerpiece: Storybook Watercolor Host Avatars (Podcast) / Akshu Companion (Verbatim) */}
         <View
           style={{
-            backgroundColor: isNight ? colors.nightSurface : "#F3EFE6",
-            borderRadius: 28,
+            backgroundColor: isNight ? colors.nightSurface : colors.surface,
+            borderRadius: 24,
             borderWidth: 1,
-            borderColor: isNight ? "#33312C" : "#EAE3D5",
-            paddingVertical: 26,
+            borderColor: isNight ? "#33312C" : "#E3DBC9",
+            paddingVertical: 24,
             paddingHorizontal: 20,
             alignItems: "center",
             gap: 14,
           }}
         >
-          <View style={{ height: 190, alignItems: "center", justifyContent: "center" }}>
-            <AkshuMascot
-              state={mascotState}
-              size={180}
-              animated
-              speakingLevel={effectiveAmplitude}
-            />
-          </View>
+          {mode === "podcast" ? (
+            <View className="flex-row items-center justify-center gap-6" style={{ paddingVertical: 8 }}>
+              <View style={{ alignItems: "center", gap: 6 }}>
+                <Image
+                  source={STORYBOOK_ASSETS.hostFox}
+                  style={[
+                    {
+                      width: 96,
+                      height: 96,
+                      borderRadius: 48,
+                      borderWidth: 2,
+                      borderColor: isNight ? colors.gold : colors.forest,
+                    },
+                    isNight ? {} : (paperBlendStyle as object),
+                  ]}
+                  resizeMode="cover"
+                />
+                <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: ink }}>
+                  Host A
+                </Text>
+              </View>
+              <View className="flex-row items-center gap-1" style={{ height: 42 }}>
+                {[12, 24, 34, 20, 38, 16, 26].map((h, i) => (
+                  <View
+                    key={i}
+                    style={{
+                      width: 4,
+                      height: Math.max(8, Math.round(h * (audio.isPlaying ? 0.65 + effectiveAmplitude * 0.6 : 0.45))),
+                      borderRadius: 2,
+                      backgroundColor: isNight ? colors.gold : colors.forest,
+                    }}
+                  />
+                ))}
+              </View>
+              <View style={{ alignItems: "center", gap: 6 }}>
+                <Image
+                  source={STORYBOOK_ASSETS.hostBear}
+                  style={[
+                    {
+                      width: 96,
+                      height: 96,
+                      borderRadius: 48,
+                      borderWidth: 2,
+                      borderColor: isNight ? colors.gold : colors.forest,
+                    },
+                    isNight ? {} : (paperBlendStyle as object),
+                  ]}
+                  resizeMode="cover"
+                />
+                <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: ink }}>
+                  Host B
+                </Text>
+              </View>
+            </View>
+          ) : (
+            <View style={{ height: 150, alignItems: "center", justifyContent: "center" }}>
+              <Image
+                source={STORYBOOK_ASSETS.akshuBear}
+                style={[{ width: 140, height: 140, borderRadius: 70 }, isNight ? {} : (paperBlendStyle as object)]}
+                resizeMode="contain"
+              />
+            </View>
+          )}
 
           <View style={{ alignItems: "center", gap: 4, width: "100%" }}>
             <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "800", letterSpacing: 1.1, color: colors.terracotta }}>

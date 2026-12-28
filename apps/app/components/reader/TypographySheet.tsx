@@ -21,9 +21,9 @@ const sansFont = Platform.select({
 });
 
 const LINE_HEIGHT_OPTIONS: Array<{ id: LineHeightMode; label: string; sub: string }> = [
-  { id: "cozy", label: "Cozy", sub: "1.5×" },
-  { id: "indic", label: "Indic", sub: "1.75×" },
-  { id: "airy", label: "Airy", sub: "1.95×" },
+  { id: "cozy", label: "Compact", sub: "1.5×" },
+  { id: "indic", label: "Normal", sub: "1.75×" },
+  { id: "airy", label: "Relaxed", sub: "1.95×" },
 ];
 
 const FONT_OPTIONS: Array<{ id: ReaderFontFamily; label: string }> = [
@@ -100,7 +100,7 @@ export function TypographySheet({ visible, onClose }: TypographySheetProps) {
                   fontSize: 11,
                   fontWeight: "700",
                   letterSpacing: 1,
-                  color: colors.terracotta,
+                  color: isNight ? colors.gold : colors.forest,
                 }}
               >
                 AA · READING SURFACE
@@ -113,7 +113,7 @@ export function TypographySheet({ visible, onClose }: TypographySheetProps) {
                   color: textColor,
                 }}
               >
-                Typography & Theme
+                Reading Preferences
               </Text>
             </View>
             <Pressable
@@ -369,35 +369,46 @@ export function TypographySheet({ visible, onClose }: TypographySheetProps) {
             </View>
           )}
 
-          {/* Theme switcher */}
-          <View style={{ gap: 8 }}>
+          {/* Paper theme circular swatches matching Reading Preferences mockup */}
+          <View style={{ gap: 10 }}>
             <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: textColor }}>
-              Theme
+              Paper theme
             </Text>
-            <View className="flex-row gap-2">
+            <View className="flex-row items-center justify-around gap-3">
               {THEME_OPTIONS.map((opt) => {
                 const active = typography.theme === opt.id;
                 return (
                   <Pressable
                     key={opt.id}
                     onPress={() => updateTypography({ theme: opt.id })}
-                    style={{
-                      flex: 1,
-                      paddingVertical: 12,
-                      borderRadius: 12,
-                      backgroundColor: opt.bg,
-                      borderWidth: active ? 2.5 : 1,
-                      borderColor: active ? colors.terracotta : borderColor,
-                      alignItems: "center",
-                      gap: 2,
-                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={opt.label}
+                    style={{ alignItems: "center", gap: 6, flex: 1 }}
                   >
+                    <View
+                      style={{
+                        width: 46,
+                        height: 46,
+                        borderRadius: 23,
+                        backgroundColor: opt.bg,
+                        borderWidth: active ? 2.5 : 1.5,
+                        borderColor: active ? colors.forest : borderColor,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      {active && (
+                        <Text style={{ fontFamily: sansFont, fontSize: 18, fontWeight: "700", color: opt.id === "night" ? "#FFFDF8" : colors.forest }}>
+                          ✓
+                        </Text>
+                      )}
+                    </View>
                     <Text
                       style={{
                         fontFamily: sansFont,
-                        fontSize: 13,
-                        fontWeight: "700",
-                        color: opt.ink,
+                        fontSize: 12,
+                        fontWeight: active ? "700" : "500",
+                        color: textColor,
                       }}
                     >
                       {opt.label}

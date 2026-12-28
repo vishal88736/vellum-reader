@@ -1,11 +1,10 @@
-import { monitorUpload } from "@/lib/ingestion";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AkshuMascot } from "@akshara/akshu";
 import type { DocumentSummary } from "@akshara/schema";
-import { colors, fontFamilies, lineHeights } from "@akshara/tokens";
+import { colors } from "@akshara/tokens";
 import * as DocumentPicker from "expo-document-picker";
 import { useRouter } from "expo-router";
 import {
+  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -15,14 +14,24 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { EditorialCoverArt, type EditorialArtVariant } from "@/components/EditorialArt";
-import { BookmarkIcon, PlusIcon, SearchIcon, UploadIcon } from "@/components/Icons";
+import { ArrowRightIcon, PlusIcon, SearchIcon, UploadIcon } from "@/components/Icons";
+import {
+  AksharaBrand,
+  BotanicalSprig,
+  DynamicBookCover,
+  STORYBOOK_ASSETS,
+  paperBlendStyle,
+  resolveBookCoverTheme,
+  sansFont,
+  serifFont,
+} from "@/components/StorybookArt";
 import {
   SAMPLE_DOCUMENTS,
   fetchBookForOffline,
   fetchDocuments,
   uploadDocumentFile,
 } from "@/lib/api";
+import { monitorUpload } from "@/lib/ingestion";
 import { useAksharaStore, type ReaderMode } from "@/lib/store";
 import {
   downloadDocumentForOffline,
@@ -30,41 +39,22 @@ import {
   removeOfflineDocument,
 } from "@/services/offlineCache";
 
-const serifFont = Platform.select({
-  ios: fontFamilies.serif.native,
-  android: fontFamilies.serif.android,
-  default: fontFamilies.serif.web,
-});
-
-const sansFont = Platform.select({
-  ios: fontFamilies.sans.native,
-  android: fontFamilies.sans.android,
-  default: fontFamilies.sans.web,
-});
-
 const STAGE_LABELS: Record<string, string> = {
-  queued: "Queued for ingestion…",
-  parsing_layout: "Parsing multi-column layout & tables…",
-  cleaning_blocks: "Stripping headers & de-wrapping lines…",
+  queued: "Uploading complete",
+  parsing_layout: "Parsing pages & equations…",
+  cleaning_blocks: "Cleaning chapters & layout…",
   rendering_previews: "Rendering page previews…",
   ready: "Ready to read",
   failed: "Ingestion failed",
 };
 
-const COVER_VARIANTS: EditorialArtVariant[] = [
-  "cells",
-  "sunrise_book",
-  "letter_a",
-  "neural",
-  "botanical",
-  "ribbon_paths",
-];
-
-type SourceFilter = "all" | "pdf" | "epub" | "scan" | "offline";
+type ShelfFilter = "all" | "books" | "papers" | "classical" | "offline";
 
 export default function LibraryTabScreen() {
   const { width } = useWindowDimensions();
-  const isWide = width >= 768;
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  const isWide = hydrated && width >= 768;
   const router = useRouter();
 
   const documents = useAksharaStore((s) => s.documents);
@@ -82,14 +72,12 @@ export default function LibraryTabScreen() {
   const markDocOffline = useAksharaStore((s) => s.markDocOffline);
 
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<SourceFilter>("all");
+  const [filter, setFilter] = useState<ShelfFilter>("all");
   const [dragActive, setDragActive] = useState(false);
 
   const refreshLibrary = useCallback(async () => {
     const live = await fetchDocuments();
-    if (live.length > 0) {
-      setDocuments(live);
-    }
+    if (live.length > 0) setDocuments(live);
   }, [setDocuments]);
 
   useEffect(() => {
@@ -108,14 +96,9 @@ export default function LibraryTabScreen() {
         progressPercent: 10,
         error: null,
       });
-
       try {
         const res = await uploadDocumentFile(asset);
-        setUploadJob({
-          documentId: res.document_id,
-          stage: res.stage,
-          progressPercent: 25,
-        });
+        setUploadJob({ documentId: res.document_id, stage: res.stage, progressPercent: 25 });
         upsertDocument({
           ...res.document,
           stage: res.stage,
@@ -133,7 +116,7 @@ export default function LibraryTabScreen() {
           error:
             err instanceof Error
               ? err.message
-              : "Could not reach apps/api. Start FastAPI on :8000 to upload live files.",
+              : "Could not reach backend API to upload this file.",
         });
       }
     },
@@ -164,22 +147,27 @@ export default function LibraryTabScreen() {
     }
     const blocks = await fetchBookForOffline(doc).catch(() => null);
     if (!blocks) {
-      setUploadJob({ active: true, documentId: doc.id, fileName: doc.title, stage: "failed",
-        progressPercent: 0, error: "Unable to download the complete book. Check your connection and retry." });
+      setUploadJob({
+        active: true,
+        documentId: doc.id,
+        fileName: doc.title,
+        stage: "failed",
+        progressPercent: 0,
+        error: "Unable to download the complete book. Check your connection and retry.",
+      });
       return;
     }
     await downloadDocumentForOffline(doc, blocks);
     markDocOffline(doc.id, true);
   };
 
-  const openDocument = (doc: DocumentSummary, mode: ReaderMode, coverVariant: EditorialArtVariant) => {
+  const openDocument = (doc: DocumentSummary, mode: ReaderMode = "read") => {
     setActiveDocId(doc.id);
     setReaderMode(mode);
-    recordActivity("read", { docTitle: doc.title, coverVariant });
+    recordActivity("read", { docTitle: doc.title });
     router.push(`/doc/${doc.id}?mode=${mode}`);
   };
 
-  // Combine backend documents with showcase sample docs (live docs first, deduplicated by id).
   const allDocs = useMemo(() => {
     const seen = new Set<string>();
     const combined: DocumentSummary[] = [];
@@ -194,8 +182,11 @@ export default function LibraryTabScreen() {
   const filteredDocs = useMemo(() => {
     const q = query.trim().toLowerCase();
     return allDocs.filter((doc) => {
+      const theme = resolveBookCoverTheme(doc);
       if (filter === "offline" && !offlineDocIds.includes(doc.id)) return false;
-      if (filter !== "all" && filter !== "offline" && doc.source_type !== filter) return false;
+      if (filter === "papers" && theme !== "research" && doc.source_type !== "pdf") return false;
+      if (filter === "classical" && theme !== "classical") return false;
+      if (filter === "books" && theme !== "garden" && doc.source_type !== "epub") return false;
       if (!q) return true;
       return (
         doc.title.toLowerCase().includes(q) ||
@@ -205,6 +196,8 @@ export default function LibraryTabScreen() {
       );
     });
   }, [allDocs, filter, offlineDocIds, query]);
+
+  const primaryDoc = allDocs[0] ?? SAMPLE_DOCUMENTS[0]!;
 
   const webDropProps =
     Platform.OS === "web"
@@ -219,338 +212,359 @@ export default function LibraryTabScreen() {
             setDragActive(false);
             const dropped = e.dataTransfer?.files?.[0];
             if (dropped) {
-              void startUpload({
-                uri: "",
-                name: dropped.name,
-                mimeType: dropped.type,
-                file: dropped,
-              });
+              void startUpload({ uri: "", name: dropped.name, mimeType: dropped.type, file: dropped });
             }
           },
         } as Record<string, unknown>)
       : {};
+
+  const gridCols = isWide ? (width >= 1180 ? 5 : 4) : 2;
+  const maxInnerWidth = 1140;
+  const horizPad = isWide ? 36 : 16;
+  const gap = isWide ? 20 : 14;
+  const effectiveW = Math.min(width, maxInnerWidth + horizPad * 2) - horizPad * 2;
+  const coverW = Math.max(120, Math.floor((effectiveW - gap * (gridCols - 1)) / gridCols));
+  const coverH = Math.round(coverW * 1.32);
 
   return (
     <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: colors.parchment }}>
       <ScrollView
         {...webDropProps}
         contentContainerStyle={{
-          paddingHorizontal: isWide ? 40 : 20,
-          paddingTop: isWide ? 24 : 12,
-          paddingBottom: isWide ? 64 : 128,
+          paddingHorizontal: horizPad,
+          paddingTop: isWide ? 20 : 10,
+          paddingBottom: isWide ? 64 : 112,
           alignItems: "center",
         }}
       >
-        <View style={{ width: "100%", maxWidth: 820, gap: 20 }}>
-          {/* Header + Primary Upload Action */}
-          <View className="flex-row flex-wrap items-end justify-between gap-3">
-            <View style={{ gap: 2 }}>
-              <Text
-                style={{
-                  fontFamily: serifFont,
-                  fontSize: isWide ? 40 : 34,
-                  fontWeight: "600",
-                  color: colors.ink,
-                  letterSpacing: -0.8,
-                }}
-              >
-                Library
-              </Text>
-              <Text style={{ fontFamily: sansFont, fontSize: 12.5, color: colors.mutedInk }}>
-                {allDocs.length} document{allDocs.length === 1 ? "" : "s"} · Backend shelf + sample editions
-              </Text>
-            </View>
-
-            <Pressable
-              onPress={handlePickDocument}
-              className="flex-row items-center gap-1.5"
+        <View style={{ width: "100%", maxWidth: maxInnerWidth, gap: isWide ? 22 : 16 }}>
+          {/* === FOX READING WELCOME BANNER (Exact Storybook Library mockup) === */}
+          <View
+            style={{
+              width: "100%",
+              minHeight: isWide ? 186 : 148,
+              borderRadius: 20,
+              borderWidth: 1,
+              borderColor: "#E3DAC5",
+              backgroundColor: colors.surface,
+              overflow: "hidden",
+              position: "relative",
+              justifyContent: "center",
+            }}
+          >
+            <Image
+              source={STORYBOOK_ASSETS.libraryFoxBanner}
               style={{
-                backgroundColor: colors.ink,
-                paddingHorizontal: 16,
-                paddingVertical: 10,
-                borderRadius: 999,
+                position: "absolute",
+                right: 0,
+                top: 0,
+                bottom: 0,
+                width: isWide ? "100%" : "115%",
+                height: "100%",
+                opacity: isWide ? 1 : 0.42,
+              }}
+              resizeMode="cover"
+            />
+            <View
+              style={{
+                paddingHorizontal: isWide ? 32 : 18,
+                paddingVertical: 18,
+                maxWidth: isWide ? 470 : "100%",
+                gap: 8,
               }}
             >
-              <PlusIcon size={15} color={colors.surface} />
-              <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: colors.surface }}>
-                Upload PDF / EPUB / Scan
+              <AksharaBrand size={isWide ? "md" : "sm"} />
+              <Text style={{ fontFamily: serifFont, fontSize: isWide ? 16 : 13.5, color: colors.espresso }}>
+                Where every page feels like home.
               </Text>
-            </Pressable>
+              <View className="flex-row flex-wrap items-center gap-2.5" style={{ marginTop: 4 }}>
+                <Pressable
+                  onPress={() => openDocument(primaryDoc, "read")}
+                  className="flex-row items-center gap-1.5"
+                  style={{
+                    backgroundColor: colors.forest,
+                    paddingHorizontal: 18,
+                    paddingVertical: 9,
+                    borderRadius: 999,
+                  }}
+                >
+                  <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: "#FFFDF8" }}>
+                    Start Reading
+                  </Text>
+                  <ArrowRightIcon size={14} color="#FFFDF8" />
+                </Pressable>
+                <Pressable
+                  onPress={handlePickDocument}
+                  className="flex-row items-center gap-1.5"
+                  style={{
+                    backgroundColor: "rgba(255,253,248,0.92)",
+                    paddingHorizontal: 16,
+                    paddingVertical: 9,
+                    borderRadius: 999,
+                    borderWidth: 1.4,
+                    borderColor: colors.forest,
+                  }}
+                >
+                  <PlusIcon size={14} color={colors.forest} />
+                  <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: colors.espresso }}>
+                    Upload PDF
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
           </View>
 
-          {/* Search Bar + Filter Pills */}
-          <View style={{ gap: 10 }}>
+          {/* === LIBRARY HEADER + SEARCH + DROPZONE === */}
+          <View className="flex-row flex-wrap items-center justify-between gap-3">
+            <View className="flex-row items-center gap-2">
+              <Text style={{ fontFamily: serifFont, fontSize: isWide ? 34 : 26, fontWeight: "700", color: colors.espresso }}>
+                Library
+              </Text>
+              <BotanicalSprig size={20} />
+            </View>
+
             <View
               className="flex-row items-center gap-2"
               style={{
-                backgroundColor: "#EFEAE0",
+                flex: isWide ? 1 : undefined,
+                width: isWide ? undefined : "100%",
+                maxWidth: isWide ? 380 : undefined,
+                backgroundColor: colors.surface,
                 borderRadius: 999,
-                paddingHorizontal: 16,
-                paddingVertical: Platform.OS === "ios" ? 11 : 4,
+                borderWidth: 1,
+                borderColor: "#DDD3BE",
+                paddingHorizontal: 14,
+                paddingVertical: Platform.OS === "ios" ? 10 : 4,
               }}
             >
               <SearchIcon size={16} color={colors.mutedInk} />
               <TextInput
                 value={query}
                 onChangeText={setQuery}
-                placeholder="Search titles, authors, language, or source type…"
+                placeholder="Search your library…"
                 placeholderTextColor={colors.mutedInk}
                 style={{
                   flex: 1,
                   fontFamily: sansFont,
-                  fontSize: 14,
+                  fontSize: 13.5,
                   color: colors.ink,
-                  paddingVertical: Platform.OS === "ios" ? 0 : 8,
+                  paddingVertical: Platform.OS === "ios" ? 0 : 7,
                 }}
               />
             </View>
 
-            <View className="flex-row flex-wrap gap-2">
-              {(
-                [
-                  { id: "all", label: "All" },
-                  { id: "pdf", label: "PDF" },
-                  { id: "epub", label: "EPUB" },
-                  { id: "scan", label: "Scan" },
-                  { id: "offline", label: `Offline (${offlineDocIds.length})` },
-                ] as const
-              ).map((chip) => {
-                const active = filter === chip.id;
-                return (
-                  <Pressable
-                    key={chip.id}
-                    onPress={() => setFilter(chip.id)}
-                    style={{
-                      paddingHorizontal: 12,
-                      paddingVertical: 6,
-                      borderRadius: 999,
-                      backgroundColor: active ? colors.teal : "#F1ECE1",
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontFamily: sansFont,
-                        fontSize: 11.5,
-                        fontWeight: "700",
-                        color: active ? colors.surface : colors.ink,
-                      }}
-                    >
-                      {chip.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            {isWide && (
+              <Pressable
+                onPress={handlePickDocument}
+                className="flex-row items-center gap-2"
+                style={{
+                  backgroundColor: colors.surface,
+                  borderRadius: 12,
+                  borderWidth: 1.2,
+                  borderStyle: "dashed",
+                  borderColor: "#C8BEA7",
+                  paddingHorizontal: 16,
+                  paddingVertical: 10,
+                }}
+              >
+                <UploadIcon size={15} color={colors.forest} />
+                <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "600", color: colors.mutedInk }}>
+                  Drag & drop PDF, EPUB, scan
+                </Text>
+              </Pressable>
+            )}
           </View>
 
-          {/* Dropzone / Active Upload Ingest Progress with Akshu thinking */}
-          {uploadJob.active || dragActive ? (
-            <View
-              style={{
-                backgroundColor: colors.surface,
-                borderRadius: 20,
-                padding: 20,
-                alignItems: "center",
-                gap: 10,
-                borderWidth: 1.5,
-                borderStyle: uploadJob.active ? "solid" : "dashed",
-                borderColor: uploadJob.active ? "#D6CFC1" : colors.teal,
-              }}
-            >
-              <AkshuMascot state={uploadJob.active ? "thinking" : "idle"} size={82} animated />
-              <Text style={{ fontFamily: serifFont, fontSize: 18, fontWeight: "600", color: colors.ink }}>
-                {uploadJob.active ? uploadJob.fileName : "Drop PDF, EPUB, or scan to ingest"}
-              </Text>
-              {uploadJob.active && (
-                <>
+          {/* Filter Pills matching mockup */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {(
+              [
+                { id: "all", label: "All" },
+                { id: "books", label: "Books" },
+                { id: "papers", label: "Research Papers" },
+                { id: "classical", label: "Classical / Sanskrit" },
+                { id: "offline", label: `Offline (${offlineDocIds.length})` },
+              ] as const
+            ).map((chip) => {
+              const active = filter === chip.id;
+              return (
+                <Pressable
+                  key={chip.id}
+                  onPress={() => setFilter(chip.id)}
+                  style={{
+                    paddingHorizontal: 15,
+                    paddingVertical: 7,
+                    borderRadius: 999,
+                    backgroundColor: active ? colors.forest : colors.surface,
+                    borderWidth: 1,
+                    borderColor: active ? colors.forestDark : "#DCD2BE",
+                  }}
+                >
                   <Text
                     style={{
                       fontFamily: sansFont,
-                      fontSize: 12,
-                      color: uploadJob.error ? colors.terracotta : colors.mutedInk,
+                      fontSize: 12.5,
+                      fontWeight: "700",
+                      color: active ? "#FFFDF8" : colors.espresso,
                     }}
                   >
-                    {uploadJob.error || STAGE_LABELS[uploadJob.stage] || "Processing…"}
+                    {chip.label}
                   </Text>
-                  <View
-                    style={{
-                      width: "100%",
-                      height: 6,
-                      borderRadius: 999,
-                      backgroundColor: colors.cardBg,
-                      overflow: "hidden",
-                    }}
-                  >
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          {/* Active Upload / Dropzone card */}
+          {(uploadJob.active || dragActive) && (
+            <View
+              style={{
+                backgroundColor: colors.surface,
+                borderRadius: 18,
+                padding: 20,
+                borderWidth: 1.5,
+                borderStyle: uploadJob.active ? "solid" : "dashed",
+                borderColor: uploadJob.active ? colors.borderSoft : colors.forest,
+                gap: 10,
+              }}
+            >
+              <Text style={{ fontFamily: serifFont, fontSize: 18, fontWeight: "700", color: colors.espresso }}>
+                {uploadJob.active ? uploadJob.fileName : "Drop PDF, EPUB, or scan to add to your library"}
+              </Text>
+              {uploadJob.active && (
+                <>
+                  <Text style={{ fontFamily: sansFont, fontSize: 12.5, color: uploadJob.error ? colors.terracotta : colors.forest }}>
+                    {uploadJob.error || `${STAGE_LABELS[uploadJob.stage] || "Processing…"} · ${uploadJob.progressPercent}%`}
+                  </Text>
+                  <View style={{ height: 6, borderRadius: 999, backgroundColor: colors.cardBg, overflow: "hidden" }}>
                     <View
                       style={{
                         width: `${Math.max(8, uploadJob.progressPercent)}%`,
                         height: "100%",
-                        backgroundColor: uploadJob.stage === "failed" ? colors.terracotta : colors.teal,
+                        backgroundColor: uploadJob.stage === "failed" ? colors.terracotta : colors.forest,
                       }}
                     />
                   </View>
-                  {uploadJob.stage === "failed" && (
-                    <Pressable onPress={resetUploadJob} style={{ paddingVertical: 4, paddingHorizontal: 12 }}>
-                      <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.teal }}>
-                        Dismiss
-                      </Text>
-                    </Pressable>
-                  )}
+                  <View className="flex-row items-center justify-end gap-3">
+                    {uploadJob.stage === "ready" && uploadJob.documentId && (
+                      <Pressable
+                        onPress={() => {
+                          const id = uploadJob.documentId!;
+                          resetUploadJob();
+                          router.push(`/doc/${id}?mode=read`);
+                        }}
+                        style={{ backgroundColor: colors.forest, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 }}
+                      >
+                        <Text style={{ fontFamily: sansFont, fontSize: 12.5, fontWeight: "700", color: "#FFFDF8" }}>
+                          Open in reader →
+                        </Text>
+                      </Pressable>
+                    )}
+                    {(uploadJob.stage === "failed" || uploadJob.stage === "ready") && (
+                      <Pressable onPress={resetUploadJob} style={{ paddingHorizontal: 10, paddingVertical: 6 }}>
+                        <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.mutedInk }}>
+                          Dismiss
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
                 </>
               )}
             </View>
-          ) : (
-            <Pressable
-              onPress={handlePickDocument}
-              className="flex-row items-center justify-between gap-3"
-              style={{
-                backgroundColor: colors.cardBg,
-                borderRadius: 16,
-                borderWidth: 1,
-                borderStyle: "dashed",
-                borderColor: "#CBC2B2",
-                paddingHorizontal: 16,
-                paddingVertical: 13,
-              }}
-            >
-              <View className="flex-row items-center gap-3" style={{ flex: 1 }}>
-                <UploadIcon size={17} color={colors.teal} />
-                <Text style={{ fontFamily: sansFont, fontSize: 12.5, color: colors.mutedInk }}>
-                  Drop any book, research paper, or scanned page here
-                </Text>
-              </View>
-              <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.teal }}>
-                Browse
-              </Text>
-            </Pressable>
           )}
 
-          {/* Grid / List of Documents */}
+          {/* Dynamic Hardcover Book Grid */}
           {filteredDocs.length === 0 ? (
             <View
               style={{
                 backgroundColor: colors.surface,
-                borderRadius: 20,
-                padding: 28,
+                borderRadius: 22,
+                padding: 32,
                 alignItems: "center",
-                gap: 10,
+                gap: 12,
                 borderWidth: 1,
-                borderColor: "#EAE3D5",
+                borderColor: colors.borderSoft,
               }}
             >
-              <AkshuMascot state="idle" size={88} animated />
-              <Text style={{ fontFamily: serifFont, fontSize: 19, fontWeight: "600", color: colors.ink }}>
-                No matching documents
+              <Image
+                source={STORYBOOK_ASSETS.emptyLibrary}
+                style={[{ width: 150, height: 150 }, paperBlendStyle as object]}
+                resizeMode="contain"
+              />
+              <Text style={{ fontFamily: serifFont, fontSize: 22, fontWeight: "700", color: colors.espresso }}>
+                {query ? "No results found" : "Your library is empty"}
               </Text>
-              <Text style={{ fontFamily: sansFont, fontSize: 12.5, color: colors.mutedInk, textAlign: "center" }}>
-                Try clearing your filter or upload a PDF, EPUB, or scanned image.
+              <Text style={{ fontFamily: sansFont, fontSize: 13, color: colors.mutedInk, textAlign: "center", maxWidth: 340 }}>
+                {query
+                  ? `We couldn't find anything matching "${query}".`
+                  : "Upload a book, paper, or scanned page to start reading with Akshara."}
               </Text>
+              <Pressable
+                onPress={query ? () => setQuery("") : handlePickDocument}
+                style={{
+                  backgroundColor: colors.forest,
+                  paddingHorizontal: 20,
+                  paddingVertical: 10,
+                  borderRadius: 999,
+                  marginTop: 4,
+                }}
+              >
+                <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: "#FFFDF8" }}>
+                  {query ? "Clear search" : "Upload a book"}
+                </Text>
+              </Pressable>
             </View>
           ) : (
-            <View
-              style={{
-                flexDirection: isWide ? "row" : "column",
-                flexWrap: isWide ? "wrap" : "nowrap",
-                gap: 14,
-              }}
-            >
-              {filteredDocs.map((doc, idx) => {
-                const art = COVER_VARIANTS[idx % COVER_VARIANTS.length] ?? "cells";
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap }}>
+              {filteredDocs.map((doc) => {
                 const persisted = progressByDoc[doc.id];
                 const ratio = persisted?.ratio ?? doc.progress ?? 0;
                 const pct = Math.round(Math.max(0, Math.min(1, ratio)) * 100);
                 const cached = offlineDocIds.includes(doc.id);
-                const isSample = doc.id.startsWith("sample_");
+                const ch = (persisted?.chapterIndex ?? doc.current_chapter ?? 0) + 1;
 
                 return (
-                  <View
+                  <Pressable
                     key={doc.id}
-                    style={{
-                      width: isWide ? "48.8%" : "100%",
-                      backgroundColor: colors.surface,
-                      borderRadius: 18,
-                      borderWidth: 1,
-                      borderColor: "#E6DED0",
-                      padding: 16,
-                      gap: 12,
-                    }}
+                    onPress={() => openDocument(doc, "read")}
+                    accessibilityRole="button"
+                    accessibilityLabel={doc.title}
+                    style={{ width: coverW, gap: 8 }}
                   >
-                    <Pressable
-                      onPress={() => openDocument(doc, "read", art)}
-                      className="flex-row items-start gap-3"
-                    >
-                      <EditorialCoverArt variant={art} width={66} height={74} borderRadius={12} />
-
-                      <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
-                        <View className="flex-row flex-wrap items-center gap-1.5">
-                          <View
-                            style={{
-                              paddingHorizontal: 7,
-                              paddingVertical: 2,
-                              borderRadius: 5,
-                              backgroundColor: "#EFE9DC",
-                            }}
-                          >
-                            <Text style={{ fontFamily: sansFont, fontSize: 9.5, fontWeight: "700", color: colors.teal }}>
-                              {doc.detected_language.toUpperCase()}
-                            </Text>
-                          </View>
-                          <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "600", color: colors.mutedInk }}>
-                            {doc.source_type.toUpperCase()}
-                            {isSample ? " · SAMPLE" : ""}
-                          </Text>
-                        </View>
-
-                        <Text
-                          numberOfLines={2}
-                          style={{
-                            fontFamily: serifFont,
-                            fontSize: 17,
-                            fontWeight: "600",
-                            color: colors.ink,
-                            lineHeight: Math.round(17 * (doc.detected_language === "sa" ? lineHeights.indic : 1.28)),
-                          }}
-                        >
-                          {doc.title}
-                        </Text>
-
-                        <Text numberOfLines={1} style={{ fontFamily: sansFont, fontSize: 11.5, color: colors.mutedInk }}>
-                          {doc.author}
-                        </Text>
-                      </View>
-
-                      <Pressable
-                        onPress={() => void toggleOfflinePack(doc)}
-                        accessibilityRole="button"
-                        accessibilityLabel={cached ? "Remove offline copy" : "Save for offline"}
+                    <DynamicBookCover
+                      doc={doc}
+                      width={coverW}
+                      height={coverH}
+                      showBookmark
+                      isBookmarked={cached}
+                      onBookmarkPress={() => void toggleOfflinePack(doc)}
+                    />
+                    <View style={{ gap: 2 }}>
+                      <Text
+                        numberOfLines={2}
                         style={{
-                          width: 34,
-                          height: 34,
-                          borderRadius: 17,
-                          backgroundColor: cached ? "#DCE4E0" : "transparent",
-                          alignItems: "center",
-                          justifyContent: "center",
+                          fontFamily: serifFont,
+                          fontSize: isWide ? 15 : 14,
+                          fontWeight: "700",
+                          color: colors.espresso,
+                          lineHeight: 19,
                         }}
                       >
-                        <BookmarkIcon
-                          size={17}
-                          color={cached ? colors.teal : colors.mutedInk}
-                          strokeWidth={cached ? 2.2 : 1.7}
-                        />
-                      </Pressable>
-                    </Pressable>
-
-                    {/* Reading Progress Bar */}
-                    <View style={{ gap: 4 }}>
-                      <View style={{ height: 4, borderRadius: 999, backgroundColor: "#EFE9DC", overflow: "hidden" }}>
-                        <View style={{ width: `${pct}%`, height: "100%", backgroundColor: colors.teal, borderRadius: 999 }} />
-                      </View>
-                      <Text style={{ fontFamily: sansFont, fontSize: 10.5, color: colors.mutedInk }}>
-                        {pct}% read · {Math.max(1, doc.total_pages)} page{doc.total_pages === 1 ? "" : "s"}
-                        {cached ? " · Cached offline" : ""}
+                        {doc.title}
                       </Text>
+                      <Text numberOfLines={1} style={{ fontFamily: sansFont, fontSize: 11, color: colors.mutedInk }}>
+                        Ch. {ch} · {doc.detected_language.toUpperCase()} · {doc.source_type.toUpperCase()}
+                      </Text>
+                      <View className="flex-row items-center gap-2" style={{ marginTop: 3 }}>
+                        <View style={{ flex: 1, height: 5, borderRadius: 999, backgroundColor: "#E0D8C5", overflow: "hidden" }}>
+                          <View style={{ width: `${pct}%`, height: "100%", backgroundColor: colors.forest, borderRadius: 999 }} />
+                        </View>
+                        <Text style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "700", color: colors.mutedInk }}>
+                          {pct}%
+                        </Text>
+                      </View>
                     </View>
-                  </View>
+                  </Pressable>
                 );
               })}
             </View>

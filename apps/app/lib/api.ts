@@ -31,6 +31,7 @@ import {
   type UploadDocumentResponse,
 } from "@akshara/schema";
 import { colors } from "@akshara/tokens";
+import { toTranslateBcp47 } from "@/lib/languages";
 
 export const API_BASE_URL = (
   process.env.EXPO_PUBLIC_API_URL || "http://localhost:8000"
@@ -238,19 +239,24 @@ export async function translateBlockSelection(params: {
   targetLanguage: string;
 }): Promise<TranslateBlockResponse> {
   try {
+    const srcNorm =
+      params.sourceLanguage && params.sourceLanguage.trim().toLowerCase() !== "und"
+        ? toTranslateBcp47(params.sourceLanguage)
+        : null;
+    const tgtNorm = toTranslateBcp47(params.targetLanguage);
     const payload =
       params.selection.length > 500
         ? {
             block_id: params.blockId,
             text: params.selection.slice(0, 4000),
-            target_language: params.targetLanguage,
-            source_language: params.sourceLanguage ?? null,
+            target_language: tgtNorm,
+            source_language: srcNorm,
           }
         : {
             block_id: params.blockId,
             selection: params.selection,
-            target_language: params.targetLanguage,
-            source_language: params.sourceLanguage ?? null,
+            target_language: tgtNorm,
+            source_language: srcNorm,
           };
     const resp = await fetch(
       `${API_BASE_URL}/v1/documents/${params.documentId}/translate-block`,

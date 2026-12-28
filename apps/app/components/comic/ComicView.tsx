@@ -16,13 +16,16 @@ import {
 import Svg, { Circle, Line, Path, Polygon, Rect } from "react-native-svg";
 import { FallbackChip } from "@/components/FallbackChip";
 import { BookOpenIcon, CloseIcon, SparkleIcon } from "@/components/Icons";
+import { TranslateLanguagePicker } from "@/components/reader/LanguagePicker";
 import {
   absoluteApiUrl,
   buildSampleComicChapter,
   fetchComicJob,
   isSampleDocument,
+  translateBlockSelection,
   triggerComicGeneration,
 } from "@/lib/api";
+import { getTranslateLanguage, normalizeTranslateCode } from "@/lib/languages";
 import { useAksharaStore } from "@/lib/store";
 
 interface ComicViewProps {
@@ -213,6 +216,7 @@ export function ComicView({
   const activeBlockId = useAksharaStore((s) => s.activeBlockId);
   const setActiveBlockId = useAksharaStore((s) => s.setActiveBlockId);
   const targetLanguage = useAksharaStore((s) => s.targetLanguage);
+  const setTargetLanguage = useAksharaStore((s) => s.setTargetLanguage);
   const typography = useAksharaStore((s) => s.typography);
 
   const [style, setStyle] = useState<ComicStyle>("editorial_ink");
@@ -222,9 +226,18 @@ export function ComicView({
   const [error, setError] = useState<string | null>(null);
   const [selectedPanelId, setSelectedPanelId] = useState<string | null>(null);
   const [proofPanel, setProofPanel] = useState<ComicPanel | null>(null);
+  const [layoutMode, setLayoutMode] = useState<"strip" | "grid">("grid");
   const [bibleExpanded, setBibleExpanded] = useState(false);
+  const [bubbleLang, setBubbleLang] = useState(() => normalizeTranslateCode(targetLanguage));
+  const [translatingBubbles, setTranslatingBubbles] = useState(false);
+  const [bubbleError, setBubbleError] = useState<string | null>(null);
+  const [bubbleFallback, setBubbleFallback] = useState(false);
+  const [translatedBubbles, setTranslatedBubbles] = useState<
+    Record<string, Record<string, { caption: string; dialogue: Array<{ speaker: string; line: string }> }>>
+  >({});
+  const bubbleReqRef = useRef(0);
 
-  const columns = !isWide ? 1 : width >= 1120 && comic?.panels.length !== 4 ? 3 : 2;
+  const columns = layoutMode === "strip" || !isWide ? 1 : width >= 1120 && comic?.panels.length !== 4 ? 3 : 2;
 
   const generationVersion = useRef(0);
 
@@ -253,7 +266,7 @@ export function ComicView({
           documentId,
           chapterIndex,
           style: chosenStyle,
-          targetLanguage,
+          targetLanguage: bubbleLang,
         });
         if (version !== generationVersion.current) return;
         setProgress({
@@ -283,6 +296,10 @@ export function ComicView({
           });
           if (job.status === "ready" && job.comic) {
             setComic(job.comic);
+            setTranslatedBubbles({});
+            setBubbleLang(normalizeTranslateCode(job.comic.target_language));
+            setBubbleError(null);
+            setBubbleFallback(false);
             setGenerating(false);
             return;
           }
@@ -297,7 +314,7 @@ export function ComicView({
         if (version !== generationVersion.current) return;
         if (isSampleDocument(documentId)) {
           const preview = buildSampleComicChapter({
-            documentId, documentTitle, chapterIndex, blocks, style: chosenStyle, targetLanguage,
+            documentId, documentTitle, chapterIndex, blocks, style: chosenStyle, targetLanguage: bubbleLang,
           });
           setComic({ ...preview, fallback_used: true });
         }
@@ -306,14 +323,96 @@ export function ComicView({
         if (version === generationVersion.current) setGenerating(false);
       }
     },
-    [blocks, chapterIndex, documentId, documentTitle, targetLanguage, generating],
+    [blocks, chapterIndex, documentId, documentTitle, bubbleLang, generating],
   );
 
-  // Reuse completed chapters only when the requested language matches.
+  // Translate ONLY native-text captions and dialogue bubbles via translate-block (never regenerate comic panels).
+  const handleBubbleLanguageChange = useCallback(
+    async (nextCode: string) => {
+      const normalized = normalizeTranslateCode(nextCode);
+      setBubbleLang(normalized);
+      setTargetLanguage(normalized);
+      setBubbleError(null);
+      if (!comic) return;
+
+      const sourceLang = normalizeTranslateCode(comic.target_language);
+      if (normalized === sourceLang || translatedBubbles[normalized]) {
+        setBubbleFallback(false);
+        return;
+      }
+
+      const reqId = ++bubbleReqRef.current;
+      setTranslatingBubbles(true);
+      setBubbleFallback(false);
+      try {
+        const panelEntries = await Promise.all(
+          comic.panels.map(async (panel) => {
+            const bid = panel.source_block_ids[0] ?? blocks[0]?.block_id ?? "ch01_p001";
+            const [capRes, dlgRes] = await Promise.all([
+              translateBlockSelection({
+                documentId,
+                blockId: bid,
+                selection: panel.caption,
+                sourceLanguage: sourceLang,
+                targetLanguage: normalized,
+              }),
+              Promise.all(
+                panel.dialogue.map(async (line) => {
+                  const res = await translateBlockSelection({
+                    documentId,
+                    blockId: bid,
+                    selection: line.line,
+                    sourceLanguage: sourceLang,
+                    targetLanguage: normalized,
+                  });
+                  return {
+                    speaker: line.speaker,
+                    line: res.translated_text,
+                    fallback: res.provider === "offline-fallback" || Boolean(res.fallback_used),
+                  };
+                }),
+              ),
+            ]);
+            const anyFallback =
+              capRes.provider === "offline-fallback" ||
+              Boolean(capRes.fallback_used) ||
+              dlgRes.some((d) => d.fallback);
+            return {
+              panelId: panel.panel_id,
+              caption: capRes.translated_text,
+              dialogue: dlgRes.map((d) => ({ speaker: d.speaker, line: d.line })),
+              anyFallback,
+            };
+          }),
+        );
+        if (reqId !== bubbleReqRef.current) return;
+        const map: Record<string, { caption: string; dialogue: Array<{ speaker: string; line: string }> }> = {};
+        let usedFallback = false;
+        for (const entry of panelEntries) {
+          map[entry.panelId] = { caption: entry.caption, dialogue: entry.dialogue };
+          if (entry.anyFallback) usedFallback = true;
+        }
+        setTranslatedBubbles((prev) => ({ ...prev, [normalized]: map }));
+        setBubbleFallback(usedFallback);
+      } catch (err) {
+        if (reqId === bubbleReqRef.current) {
+          setBubbleError(err instanceof Error ? err.message : "Could not translate comic bubbles.");
+        }
+      } finally {
+        if (reqId === bubbleReqRef.current) setTranslatingBubbles(false);
+      }
+    },
+    [blocks, comic, documentId, setTargetLanguage, translatedBubbles],
+  );
+
+  // Reuse completed WebP panels across any language; switching language translates bubbles in place.
   useEffect(() => {
     let alive = true;
     const initialVersion = ++generationVersion.current;
     setComic(null);
+    setTranslatedBubbles({});
+    setBubbleError(null);
+    setBubbleFallback(false);
     setGenerating(false);
     setError(null);
     setProofPanel(null);
@@ -329,9 +428,10 @@ export function ComicView({
           return;
         }
         if (existing.status === "failed") setError(existing.error || "Comic generation failed.");
-        if (existing.status === "ready" && existing.comic && existing.target_language === targetLanguage) {
+        if (existing.status === "ready" && existing.comic) {
           setComic(existing.comic);
           setStyle(existing.style);
+          setBubbleLang(normalizeTranslateCode(existing.comic.target_language));
           setProgress({
             rendered: existing.rendered_panels,
             total: existing.total_panels,
@@ -347,9 +447,10 @@ export function ComicView({
     return () => {
       alive = false;
       generationVersion.current += 1;
+      bubbleReqRef.current += 1;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [documentId, chapterIndex, blocks.length, targetLanguage]);
+  }, [documentId, chapterIndex, blocks.length]);
 
   // Sync scroll position & active panel from shared Zustand activeBlockId
   useEffect(() => {
@@ -575,9 +676,24 @@ export function ComicView({
             <View className="flex-row items-center gap-2">
               {comic?.fallback_used && <FallbackChip isNight={isNight} />}
               {isWide && comic && (
-                <Text style={{ fontFamily: sansFont, fontSize: 11, color: muted }}>
-                  ← → navigate · Enter proof
-                </Text>
+                <View className="flex-row items-center" style={{ backgroundColor: mutedBg, borderRadius: 999, padding: 2, borderWidth: 1, borderColor: isNight ? "#3A3832" : "#D6CCBA" }}>
+                  {(["strip", "grid"] as const).map((m) => (
+                    <Pressable
+                      key={m}
+                      onPress={() => setLayoutMode(m)}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 4,
+                        borderRadius: 999,
+                        backgroundColor: layoutMode === m ? colors.forest : "transparent",
+                      }}
+                    >
+                      <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: layoutMode === m ? "#FFFDF8" : ink }}>
+                        {m === "strip" ? "Strip" : "Grid"}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
               )}
               <Pressable
                 disabled={generating || blocks.length === 0}
@@ -588,10 +704,10 @@ export function ComicView({
                   paddingHorizontal: 13,
                   paddingVertical: 6,
                   borderRadius: 999,
-                  backgroundColor: colors.terracotta,
+                  backgroundColor: colors.forest,
                 }}
               >
-                <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.surface }}>
+                <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: "#FFFDF8" }}>
                   {comic ? "Regenerate" : "Generate Comic"}
                 </Text>
               </Pressable>
@@ -599,6 +715,46 @@ export function ComicView({
           </View>
 
           {error && comic && <Text accessibilityRole="alert" style={{ color: colors.terracotta }}>{error}</Text>}
+
+          {/* Bubble Language Switcher (translates captions & dialogue in place without regenerating artwork) */}
+          {comic && !generating && (
+            <View
+              style={{
+                backgroundColor: cardBg,
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: isNight ? "#3A3832" : "#DED5C5",
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                gap: 8,
+              }}
+            >
+              <View className="flex-row flex-wrap items-center justify-between gap-2">
+                <Text style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "700", color: muted, letterSpacing: 0.7 }}>
+                  BUBBLE LANGUAGE · NO ART REGEN
+                </Text>
+                <View className="flex-row items-center gap-2">
+                  {translatingBubbles && (
+                    <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "600", color: colors.teal }}>
+                      Translating bubbles…
+                    </Text>
+                  )}
+                  {bubbleFallback && <FallbackChip label="Mock / Offline" isNight={isNight} />}
+                </View>
+              </View>
+              <TranslateLanguagePicker
+                value={bubbleLang}
+                onChange={(code) => void handleBubbleLanguageChange(code)}
+                isNight={isNight}
+                disabled={translatingBubbles}
+              />
+              {bubbleError && (
+                <Text accessibilityRole="alert" style={{ fontFamily: sansFont, fontSize: 11.5, color: colors.terracotta }}>
+                  {bubbleError}
+                </Text>
+              )}
+            </View>
+          )}
 
           {/* Empty / Generating state: Akshu thinking with panel-by-panel progress */}
           {(generating || !comic) && (
@@ -708,6 +864,13 @@ export function ComicView({
               {comic.panels.map((panel, idx) => {
                 const isSelected = selectedPanelId === panel.panel_id;
                 const isSampleImg = panel.image_url.startsWith("sample://");
+                const activeLangMeta = getTranslateLanguage(bubbleLang);
+                const translatedPanel =
+                  bubbleLang !== normalizeTranslateCode(comic.target_language)
+                    ? translatedBubbles[bubbleLang]?.[panel.panel_id]
+                    : undefined;
+                const displayCaption = translatedPanel?.caption ?? panel.caption;
+                const displayDialogue = translatedPanel?.dialogue ?? panel.dialogue;
 
                 return (
                   <Pressable
@@ -804,13 +967,15 @@ export function ComicView({
                             fontSize: 14,
                             lineHeight: Math.round(14 * lineHeights.indic),
                             color: ink,
+                            writingDirection: activeLangMeta.rtl ? "rtl" : "ltr",
+                            textAlign: activeLangMeta.rtl ? "right" : "left",
                           }}
                         >
-                          {panel.caption}
+                          {displayCaption}
                         </Text>
                       </View>
 
-                      {panel.dialogue.map((line, dIdx) => (
+                      {displayDialogue.map((line, dIdx) => (
                         <View
                           key={`${panel.panel_id}_d${dIdx}`}
                           style={{
@@ -850,8 +1015,10 @@ export function ComicView({
                             style={{
                               fontFamily: sansFont,
                               fontSize: 13,
-                              lineHeight: 19,
+                              lineHeight: Math.round(13 * lineHeights.indic),
                               color: line.speaker.toLowerCase() === "guide" ? colors.surface : ink,
+                              writingDirection: activeLangMeta.rtl ? "rtl" : "ltr",
+                              textAlign: activeLangMeta.rtl ? "right" : "left",
                             }}
                           >
                             {line.line}
@@ -859,7 +1026,14 @@ export function ComicView({
                         </View>
                       ))}
 
-                      <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: colors.teal }}>
+                      {panel.significance ? (
+                        <Text style={{ fontFamily: sansFont, fontSize: 11.5, lineHeight: 16, color: muted }}>
+                          <Text style={{ fontWeight: "700", color: isNight ? colors.gold : colors.espresso }}>Significance: </Text>
+                          {panel.significance}
+                        </Text>
+                      ) : null}
+
+                      <Text style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "700", color: isNight ? colors.gold : colors.forest }}>
                         Tap panel for verbatim source proof →
                       </Text>
                     </View>

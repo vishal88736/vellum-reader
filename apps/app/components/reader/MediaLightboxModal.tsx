@@ -165,27 +165,30 @@ export function FigurePreviewArt({ block, width = 320, height = 160 }: { block: 
   );
 }
 
-export function MediaLightboxModal({ block, onClose, onDecodeEquation }: MediaLightboxModalProps) {
+function MediaLightboxContent({ block, onClose, onDecodeEquation }: {
+  block: ContentBlock;
+  onClose: () => void;
+  onDecodeEquation?: (block: ContentBlock) => void;
+}) {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const dragStart = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
 
-  useEffect(() => {
+  const handleClose = () => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
     dragStart.current = null;
-  }, [block?.block_id]);
+    onClose();
+  };
 
   useEffect(() => {
-    if (Platform.OS !== "web" || !block) return;
+    if (Platform.OS !== "web") return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") handleClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [block, onClose]);
-
-  if (!block) return null;
+  });
 
   const setZoomClamped = (next: number) => {
     const clamped = Math.max(1, Math.min(3, Math.round(next * 10) / 10));
@@ -268,7 +271,7 @@ export function MediaLightboxModal({ block, onClose, onDecodeEquation }: MediaLi
   );
 
   return (
-    <Modal visible transparent={false} animationType="none" onRequestClose={onClose}>
+    <Modal visible transparent={false} animationType="none" onRequestClose={handleClose}>
       <View
         style={{
           flex: 1,
@@ -329,7 +332,7 @@ export function MediaLightboxModal({ block, onClose, onDecodeEquation }: MediaLi
               </Pressable>
             ))}
             <Pressable
-              onPress={onClose}
+              onPress={handleClose}
               accessibilityRole="button"
               accessibilityLabel="Close zoom view"
               style={{
@@ -374,5 +377,17 @@ export function MediaLightboxModal({ block, onClose, onDecodeEquation }: MediaLi
         )}
       </View>
     </Modal>
+  );
+}
+
+export function MediaLightboxModal({ block, onClose, onDecodeEquation }: MediaLightboxModalProps) {
+  if (!block) return null;
+  return (
+    <MediaLightboxContent
+      key={block.block_id}
+      block={block}
+      onClose={onClose}
+      onDecodeEquation={onDecodeEquation}
+    />
   );
 }

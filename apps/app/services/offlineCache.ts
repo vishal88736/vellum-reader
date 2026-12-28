@@ -229,12 +229,14 @@ export function formatBytes(bytes: number): string {
 
 /** Reactive cross-platform offline detection hook (Web navigator.onLine + optional expo-network). */
 export function useIsOffline(): boolean {
-  const [offline, setOffline] = useState(
-    Platform.OS === "web" && typeof navigator !== "undefined" ? !navigator.onLine : false,
-  );
+  // Always start online so SSR HTML matches initial client hydration (avoids React #418).
+  const [offline, setOffline] = useState(false);
 
   useEffect(() => {
     if (Platform.OS === "web" && typeof window !== "undefined") {
+      if (typeof navigator !== "undefined") {
+        setOffline(!navigator.onLine);
+      }
       const goOnline = () => setOffline(false);
       const goOffline = () => setOffline(true);
       window.addEventListener("online", goOnline);

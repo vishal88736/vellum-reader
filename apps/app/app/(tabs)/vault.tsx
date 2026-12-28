@@ -10,6 +10,7 @@ import {
 import { colors, fontFamilies, lineHeights } from "@akshara/tokens";
 import { useRouter } from "expo-router";
 import {
+  Image,
   Modal,
   Platform,
   Pressable,
@@ -20,6 +21,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CloseIcon, SparkleIcon } from "@/components/Icons";
+import { BotanicalSprig, STORYBOOK_ASSETS, paperBlendStyle } from "@/components/StorybookArt";
 import { MilestoneSheet, type MilestoneData } from "@/components/MilestoneSheet";
 import { useAksharaStore, type VaultItem } from "@/lib/store";
 import {
@@ -93,6 +95,7 @@ export default function VaultTabScreen() {
   const setOfflineDocIds = useAksharaStore((s) => s.setOfflineDocIds);
 
   const [query, setQuery] = useState("");
+  const [kindFilter, setKindFilter] = useState<"all" | "highlights" | "notes" | "vocab">("all");
   const [reviewing, setReviewing] = useState(false);
   const [reviewQueue, setReviewQueue] = useState<VaultItem[]>([]);
   const [reviewIdx, setReviewIdx] = useState(0);
@@ -116,17 +119,21 @@ export default function VaultTabScreen() {
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return vaultItems;
-    return vaultItems.filter(
-      (item) =>
+    return vaultItems.filter((item) => {
+      if (kindFilter === "highlights" && item.kind !== "highlight") return false;
+      if (kindFilter === "notes" && item.kind !== "qa" && item.kind !== "highlight") return false;
+      if (kindFilter === "vocab" && item.kind !== "vocab" && item.kind !== "term" && item.kind !== "sandhi") return false;
+      if (!q) return true;
+      return (
         item.sourceText.toLowerCase().includes(q) ||
         item.translatedText.toLowerCase().includes(q) ||
         item.contextSentence.toLowerCase().includes(q) ||
         item.documentTitle.toLowerCase().includes(q) ||
         item.kind.toLowerCase().includes(q) ||
-        item.blockId.toLowerCase().includes(q),
-    );
-  }, [query, vaultItems]);
+        item.blockId.toLowerCase().includes(q)
+      );
+    });
+  }, [kindFilter, query, vaultItems]);
 
   const startReviewSession = () => {
     const deck = dueCards.length > 0 ? dueCards : vaultItems;
@@ -214,14 +221,17 @@ export default function VaultTabScreen() {
     <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: colors.parchment }}>
       <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 18, paddingBottom: 132, alignItems: "center" }}>
         <View style={{ width: "100%", maxWidth: 680, gap: 20 }}>
-          {/* Header matching Today serif rhythm */}
+          {/* Header matching Storybook Marks mockup */}
           <View className="flex-row flex-wrap items-center justify-between gap-3">
             <View style={{ gap: 2 }}>
-              <Text style={{ fontFamily: serifFont, fontSize: 36, fontWeight: "600", color: colors.ink, letterSpacing: -0.8 }}>
-                Vault
-              </Text>
+              <View className="flex-row items-center gap-2">
+                <Text style={{ fontFamily: serifFont, fontSize: 34, fontWeight: "700", color: colors.espresso, letterSpacing: -0.6 }}>
+                  Marks
+                </Text>
+                <BotanicalSprig size={19} />
+              </View>
               <Text style={{ fontFamily: sansFont, fontSize: 12, color: colors.mutedInk }}>
-                Saved highlights, translations & spaced recall
+                Highlights, notes, translations & spaced recall
               </Text>
             </View>
 
@@ -230,13 +240,15 @@ export default function VaultTabScreen() {
                 onPress={handleExportMarkdown}
                 disabled={filteredItems.length === 0}
                 style={{
-                  backgroundColor: "#EFE9DC",
+                  backgroundColor: colors.surface,
+                  borderWidth: 1,
+                  borderColor: "#DCD2BE",
                   paddingHorizontal: 14,
                   paddingVertical: 9,
                   borderRadius: 999,
                 }}
               >
-                <Text style={{ fontFamily: sansFont, fontSize: 12.5, fontWeight: "600", color: colors.ink }}>
+                <Text style={{ fontFamily: sansFont, fontSize: 12.5, fontWeight: "600", color: colors.espresso }}>
                   Export .md
                 </Text>
               </Pressable>
@@ -246,30 +258,68 @@ export default function VaultTabScreen() {
                 disabled={vaultItems.length === 0}
                 className="flex-row items-center gap-1.5"
                 style={{
-                  backgroundColor: colors.ink,
+                  backgroundColor: colors.forest,
                   paddingHorizontal: 16,
                   paddingVertical: 9,
                   borderRadius: 999,
                 }}
               >
                 <SparkleIcon size={13} color={colors.gold} />
-                <Text style={{ fontFamily: sansFont, fontSize: 12.5, fontWeight: "700", color: colors.surface }}>
+                <Text style={{ fontFamily: sansFont, fontSize: 12.5, fontWeight: "700", color: "#FFFDF8" }}>
                   Review ({dueCards.length || vaultItems.length})
                 </Text>
               </Pressable>
             </View>
           </View>
 
-          {/* Soft Sage Hero Card matching Today's Continue Reading family */}
+          {/* Filter pills matching Marks mockup */}
+          <View className="flex-row flex-wrap gap-2">
+            {(
+              [
+                { id: "all", label: "All" },
+                { id: "highlights", label: "Highlights" },
+                { id: "notes", label: "Notes" },
+                { id: "vocab", label: "Vocabulary" },
+              ] as const
+            ).map((chip) => {
+              const active = kindFilter === chip.id;
+              return (
+                <Pressable
+                  key={chip.id}
+                  onPress={() => setKindFilter(chip.id)}
+                  style={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 6,
+                    borderRadius: 999,
+                    backgroundColor: active ? colors.forest : colors.surface,
+                    borderWidth: 1,
+                    borderColor: active ? colors.forestDark : "#DCD2BE",
+                  }}
+                >
+                  <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: active ? "#FFFDF8" : colors.espresso }}>
+                    {chip.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {/* Botanical Memory Restored card */}
           <View
             className="flex-row flex-wrap items-center gap-4"
             style={{
-              backgroundColor: "#C0CBD0",
-              borderRadius: 24,
-              padding: 20,
+              backgroundColor: colors.sageWash,
+              borderRadius: 20,
+              borderWidth: 1,
+              borderColor: "#C1D6BF",
+              padding: 18,
             }}
           >
-            <AkshuMascot state={memoryRestored >= 75 ? "celebrating" : "reading"} size={66} animated={false} />
+            <Image
+              source={STORYBOOK_ASSETS.akshuBear}
+              style={[{ width: 64, height: 64, borderRadius: 32 }, paperBlendStyle as object]}
+              resizeMode="contain"
+            />
             <View style={{ flex: 1, minWidth: 180, gap: 6 }}>
               <View className="flex-row items-center justify-between">
                 <Text style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "700", letterSpacing: 1.0, color: "#3F4A4F" }}>

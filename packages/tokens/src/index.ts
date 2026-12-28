@@ -1,23 +1,31 @@
 export const surfaceAndInk = {
   parchment: "#FAF6EE",
-  surface: "#FFFDF9",
-  cardBg: "#F3EDE2",
-  ink: "#1A1916",
-  mutedInk: "#6B665E",
+  surface: "#FFFDF8",
+  cardBg: "#F4EFE4",
+  ink: "#1D1B18",
+  mutedInk: "#6B6559",
+  espresso: "#3B2414",
+  paperLight: "#FFFFFF",
+  borderSoft: "#E3DBC9",
+  sageWash: "#DCE9DC",
+  honeyHighlight: "#F5DC9B",
 } as const;
 
 export const brand = {
-  teal: "#1D4D4F",
-  tealDark: "#143739",
-  terracotta: "#C85A32",
+  teal: "#1F4A23", // Primary deep forest green from Storybook Forest UI
+  tealDark: "#16361A",
+  terracotta: "#B6542E",
   gold: "#E8B655",
-  blush: "#F2B8A2",
+  blush: "#F4D4C5",
+  forest: "#1F4A23",
+  forestDark: "#16361A",
+  sage: "#DCE9DC",
 } as const;
 
 export const nightReader = {
-  nightBg: "#161614",
-  nightSurface: "#1F1E1B",
-  nightInk: "#EAE4D7",
+  nightBg: "#141210",
+  nightSurface: "#1E1B17",
+  nightInk: "#F2EDE2",
 } as const;
 
 export const colors = {

@@ -1,3 +1,18 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+html,
+body {
+  background-color: #FAF6EE;
+  color: #1D1B18;
+  -webkit-font-smoothing: antialiased;
+}
+
+.akshara-script {
+  font-family: "Dancing Script", "Brush Script MT", Georgia, cursive;
+}
+
+.blend-paper {
+  mix-blend-mode: multiply;
+}

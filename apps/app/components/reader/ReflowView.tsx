@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ContentBlock } from "@akshara/schema";
 import { colors, fontFamilies } from "@akshara/tokens";
 import {
+  Image,
   Modal,
   Platform,
   Pressable,
@@ -14,10 +15,11 @@ import {
   type NativeSyntheticEvent,
   type ScrollViewInstance,
 } from "react-native";
+import { STORYBOOK_ASSETS, paperBlendStyle } from "@/components/StorybookArt";
 import { FallbackChip } from "@/components/FallbackChip";
-import { CloseIcon, ExpandIcon, EyeIcon, GlobeIcon, SearchIcon, SparkleIcon } from "@/components/Icons";
+import { BookmarkIcon, CloseIcon, ExpandIcon, GlobeIcon, SearchIcon, SparkleIcon } from "@/components/Icons";
 import { MilestoneSheet, type MilestoneData } from "@/components/MilestoneSheet";
-import { computeMemoryRestoredPercent } from "@akshara/schema";
+import { computeMemoryRestoredPercent, type AskAkshuResponse } from "@akshara/schema";
 import { DecodeFormulaSheet } from "@/components/reader/DecodeFormulaSheet";
 import {
   FigurePreviewArt,
@@ -26,7 +28,24 @@ import {
 } from "@/components/reader/MediaLightboxModal";
 import { OriginalPagePeek } from "@/components/reader/OriginalPagePeek";
 import { TranslatePopover, type SelectionTarget } from "@/components/reader/TranslatePopover";
+import { askAkshuQuestion } from "@/lib/api";
+import { getTranslateLanguage } from "@/lib/languages";
 import { LINE_HEIGHT_MULTIPLIERS, useAksharaStore, type ReaderColumnWidth } from "@/lib/store";
+
+const HIGHLIGHT_SWATCHES = [
+  { id: "gold", bg: "#F5DC9B", darkBg: "#3D331B", dot: "#F2C96B", label: "Gold highlight" },
+  { id: "peach", bg: "#F6DDD2", darkBg: "#422720", dot: "#EFA990", label: "Peach highlight" },
+  { id: "sage", bg: "#DCE9DC", darkBg: "#1F3631", dot: "#76AF7A", label: "Sage highlight" },
+  { id: "slate", bg: "#DCE6EE", darkBg: "#22303A", dot: "#87A6BD", label: "Blue-slate highlight" },
+] as const;
+
+type HighlightId = (typeof HIGHLIGHT_SWATCHES)[number]["id"];
+
+function canDecodeBlock(blk: ContentBlock, snippet?: string | null): boolean {
+  if (blk.type === "equation") return true;
+  const sample = (snippet || blk.text).trim();
+  return /[=^∑∫√λσΔαβθ]|[\u0900-\u097F]/.test(sample);
+}
 
 const COLUMN_MAX_WIDTH: Record<ReaderColumnWidth, number> = {
   narrow: 560,
@@ -46,6 +65,11 @@ interface ReflowViewProps {
   onPeekOpenChange: (open: boolean) => void;
   searchOpen?: boolean;
   onSearchOpenChange?: (open: boolean) => void;
+  askSheetTrigger?: number;
+  initialScrollY?: number;
+  preferActiveBlockOnMount?: boolean;
+  onScrollPositionChange?: (y: number) => void;
+  onConsumeScrollRestore?: () => void;
 }
 
 const monoFont = Platform.select({
@@ -94,6 +118,11 @@ export function ReflowView({
   onPeekOpenChange,
   searchOpen = false,
   onSearchOpenChange,
+  askSheetTrigger = 0,
+  initialScrollY = 0,
+  preferActiveBlockOnMount = false,
+  onScrollPositionChange,
+  onConsumeScrollRestore,
 }: ReflowViewProps) {
   const { width } = useWindowDimensions();
   const isWide = width >= 768;
@@ -102,6 +131,8 @@ export function ReflowView({
   const activeBlockId = useAksharaStore((s) => s.activeBlockId);
   const setActiveBlockId = useAksharaStore((s) => s.setActiveBlockId);
   const updateProgress = useAksharaStore((s) => s.updateProgress);
+  const saveToVault = useAksharaStore((s) => s.saveToVault);
+  const targetLanguage = useAksharaStore((s) => s.targetLanguage);
 
   const [formulaTarget, setFormulaTarget] = useState<{
     blockId: string;
@@ -113,6 +144,18 @@ export function ReflowView({
   const fallbackUsed = translateFallback || decodeFallback;
   const [lightboxBlock, setLightboxBlock] = useState<ContentBlock | null>(null);
   const [translateTarget, setTranslateTarget] = useState<SelectionTarget | null>(null);
+  const [selectionBarBlockId, setSelectionBarBlockId] = useState<string | null>(null);
+  const [selectedSnippet, setSelectedSnippet] = useState<string | null>(null);
+  const [blockHighlights, setBlockHighlights] = useState<Record<string, HighlightId>>({});
+  const [flippedBlocks, setFlippedBlocks] = useState<Record<string, { text: string; lang: string; viewMode: "original" | "translated" | "split" }>>({});
+  const [copiedBlockId, setCopiedBlockId] = useState<string | null>(null);
+  const [noteBlockId, setNoteBlockId] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [noteSavedId, setNoteSavedId] = useState<string | null>(null);
+  const [askBlockId, setAskBlockId] = useState<string | null>(null);
+  const [askDraft, setAskDraft] = useState("");
+  const [askLoading, setAskLoading] = useState(false);
+  const [askResult, setAskResult] = useState<AskAkshuResponse | null>(null);
   const [drawerTab, setDrawerTab] = useState<"peek" | "translate">("peek");
   const [milestone, setMilestone] = useState<MilestoneData | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -120,8 +163,10 @@ export function ReflowView({
 
   const scrollRef = useRef<ScrollViewInstance>(null);
   const blockOffsets = useRef<Record<string, number>>({});
-  const lastScrollY = useRef(0);
-  const skipAutoScrollRef = useRef(false);
+  const lastScrollY = useRef(initialScrollY);
+  const shouldRestoreScroll = !preferActiveBlockOnMount && initialScrollY > 0;
+  const didRestoreScrollRef = useRef(!shouldRestoreScroll);
+  const skipAutoScrollRef = useRef(shouldRestoreScroll);
 
   const isNight = typography.theme === "night";
   const pageBg =
@@ -153,7 +198,20 @@ export function ReflowView({
     }
   }, [activeBlockId, blocks, setActiveBlockId]);
 
-  // Scroll to active block only on external jumps (Search / Peek / mode switch), never on inline taps.
+  // Open inline Ask Akshu when triggered from bottom dock.
+  useEffect(() => {
+    if (!askSheetTrigger) return;
+    const targetBlk = blocks.find((b) => b.block_id === activeBlockId) ?? blocks[0];
+    if (!targetBlk) return;
+    skipAutoScrollRef.current = true;
+    setSelectionBarBlockId(targetBlk.block_id);
+    setNoteBlockId(null);
+    setTranslateTarget(null);
+    setAskBlockId(targetBlk.block_id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askSheetTrigger]);
+
+  // Scroll to active block only on external jumps (Search / Peek / citation jump), never on inline taps or mode restore.
   useEffect(() => {
     if (!activeBlockId) return;
     if (skipAutoScrollRef.current) {
@@ -163,8 +221,65 @@ export function ReflowView({
     const y = blockOffsets.current[activeBlockId];
     if (typeof y === "number" && scrollRef.current) {
       scrollRef.current.scrollTo({ y: Math.max(0, y - 36), animated: true });
+      if (preferActiveBlockOnMount) {
+        onConsumeScrollRestore?.();
+      }
     }
-  }, [activeBlockId]);
+  }, [activeBlockId, onConsumeScrollRestore, preferActiveBlockOnMount]);
+
+  // Restore scroll position when returning from Podcast/Comic back to Read.
+  const attemptScrollRestore = () => {
+    if (didRestoreScrollRef.current || !shouldRestoreScroll || !scrollRef.current) return;
+    scrollRef.current.scrollTo({ y: initialScrollY, animated: false });
+    lastScrollY.current = initialScrollY;
+    didRestoreScrollRef.current = true;
+    onConsumeScrollRestore?.();
+  };
+
+  useEffect(() => {
+    if (!shouldRestoreScroll) return;
+    const t1 = setTimeout(attemptScrollRestore, 60);
+    const t2 = setTimeout(() => {
+      if (scrollRef.current && initialScrollY > 0) {
+        scrollRef.current.scrollTo({ y: initialScrollY, animated: false });
+        lastScrollY.current = initialScrollY;
+      }
+    }, 180);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Web text-selection capture: dragging across words opens the Omaread floating bar above that block.
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof document === "undefined") return;
+    const blockIds = new Set(blocks.map((b) => b.block_id));
+    const onSelectionRelease = () => {
+      const sel = window.getSelection?.();
+      const text = sel ? sel.toString().trim() : "";
+      if (!text || text.length < 1 || !sel?.anchorNode) return;
+      let node: Node | null = sel.anchorNode;
+      let matchedId: string | null = null;
+      while (node) {
+        if (node instanceof HTMLElement && node.id && blockIds.has(node.id)) {
+          matchedId = node.id;
+          break;
+        }
+        node = node.parentNode;
+      }
+      if (!matchedId) return;
+      const blk = blocks.find((b) => b.block_id === matchedId);
+      if (!blk) return;
+      skipAutoScrollRef.current = true;
+      setActiveBlockId(blk.block_id);
+      setSelectionBarBlockId(blk.block_id);
+      setSelectedSnippet(text);
+    };
+    document.addEventListener("mouseup", onSelectionRelease);
+    return () => document.removeEventListener("mouseup", onSelectionRelease);
+  }, [blocks, setActiveBlockId]);
 
   const activeBlock = blocks.find((b) => b.block_id === activeBlockId) ?? blocks[0] ?? null;
   const drawerVisible = isWide && (peekOpen || translateTarget !== null);
@@ -180,16 +295,31 @@ export function ReflowView({
     });
   };
 
+  const openSelectionBar = (blk: ContentBlock, idx: number) => {
+    // Keep existing text selection if user just dragged to highlight a snippet on web.
+    const webSel =
+      Platform.OS === "web" && typeof window !== "undefined"
+        ? window.getSelection?.()?.toString().trim() ?? ""
+        : "";
+    handleSelectBlock(blk, idx, true);
+    setSelectionBarBlockId(blk.block_id);
+    setSelectedSnippet(webSel.length > 0 ? webSel : null);
+  };
+
   const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (isWide || !onChromeVisibilityChange) return;
     const y = e.nativeEvent.contentOffset.y;
+    if (didRestoreScrollRef.current || y > 0) {
+      onScrollPositionChange?.(y);
+    }
     const delta = y - lastScrollY.current;
-    if (y < 24) {
-      onChromeVisibilityChange(true);
-    } else if (delta > 14) {
-      onChromeVisibilityChange(false);
-    } else if (delta < -14) {
-      onChromeVisibilityChange(true);
+    if (!isWide && onChromeVisibilityChange) {
+      if (y < 24) {
+        onChromeVisibilityChange(true);
+      } else if (delta > 14) {
+        onChromeVisibilityChange(false);
+      } else if (delta < -14) {
+        onChromeVisibilityChange(true);
+      }
     }
     lastScrollY.current = y;
   };
@@ -203,7 +333,11 @@ export function ReflowView({
       payload = selection.slice(0, cut > 0 ? cut : MAX_TRANSLATE_CHARS).trim();
       truncatedNote = `Showing first ${payload.length.toLocaleString()} of ${selection.length.toLocaleString()} characters.`;
     }
+    skipAutoScrollRef.current = true;
     setActiveBlockId(blk.block_id);
+    setSelectionBarBlockId(blk.block_id);
+    setNoteBlockId(null);
+    setAskBlockId(null);
     setTranslateTarget({
       blockId: blk.block_id,
       selection: payload,
@@ -212,32 +346,113 @@ export function ReflowView({
       pageNumber: blk.page_number,
       sourceLanguage,
       truncatedNote,
+      isFullBlock: payload.trim() === blk.text.trim(),
     });
     setDrawerTab("translate");
   };
 
-  const openPeek = (blk: ContentBlock) => {
-    setActiveBlockId(blk.block_id);
-    setDrawerTab("peek");
-    onPeekOpenChange(true);
+  const handleHighlightPick = (blk: ContentBlock, swatchId: HighlightId) => {
+    setBlockHighlights((prev) => {
+      if (prev[blk.block_id] === swatchId) {
+        const next = { ...prev };
+        delete next[blk.block_id];
+        return next;
+      }
+      return { ...prev, [blk.block_id]: swatchId };
+    });
   };
 
-  const renderTappableText = (blk: ContentBlock, textStyle: object) => {
-    const words = blk.text.split(/(\s+)/);
+  const handleSaveNote = (blk: ContentBlock) => {
+    const note = noteDraft.trim();
+    if (!note) return;
+    saveToVault({
+      documentId,
+      documentTitle,
+      chapterIndex: blk.chapter_index,
+      pageNumber: blk.page_number,
+      blockId: blk.block_id,
+      kind: "highlight",
+      sourceText: (selectedSnippet && selectionBarBlockId === blk.block_id ? selectedSnippet : blk.text).slice(0, 400),
+      translatedText: note,
+      contextSentence: blk.text,
+      sourceLanguage,
+      targetLanguage,
+    });
+    setNoteSavedId(blk.block_id);
+    setNoteDraft("");
+    setNoteBlockId(null);
+  };
+
+  const handleSubmitAsk = async (blk: ContentBlock) => {
+    const q = askDraft.trim() || `Explain this passage simply: ${(selectedSnippet || blk.text).slice(0, 140)}`;
+    setAskLoading(true);
+    setAskResult(null);
+    try {
+      const res = await askAkshuQuestion({
+        documentId,
+        question: q,
+        activeBlockId: blk.block_id,
+        blocks,
+        documentTitle,
+        language: targetLanguage,
+        codeMix: false,
+      });
+      setAskResult(res);
+    } finally {
+      setAskLoading(false);
+    }
+  };
+
+  const handleCopyText = (blk: ContentBlock, snippet: string) => {
+    if (Platform.OS === "web" && typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(snippet).catch(() => undefined);
+    }
+    setCopiedBlockId(blk.block_id);
+    setTimeout(() => setCopiedBlockId((cur) => (cur === blk.block_id ? null : cur)), 1400);
+  };
+
+  const renderPassageText = (blk: ContentBlock, textStyle: object) => {
+    const flipped = flippedBlocks[blk.block_id];
+    const flippedMeta = flipped ? getTranslateLanguage(flipped.lang) : null;
+    if (flipped && flippedMeta && flipped.viewMode === "split") {
+      return (
+        <View style={{ flexDirection: isWide ? "row" : "column", gap: 14 }}>
+          <Text selectable style={[textStyle, { flex: 1 }]}>
+            {blk.text}
+          </Text>
+          <View style={{ width: isWide ? 1 : "100%", height: isWide ? undefined : 1, backgroundColor: border }} />
+          <Text
+            selectable
+            style={[
+              textStyle,
+              {
+                flex: 1,
+                writingDirection: flippedMeta.rtl ? "rtl" : "ltr",
+                textAlign: flippedMeta.rtl ? "right" : "left",
+              },
+            ]}
+          >
+            {flipped.text}
+          </Text>
+        </View>
+      );
+    }
+    const showTranslated = flipped?.viewMode === "translated";
+    const shownText = showTranslated ? flipped.text : blk.text;
     return (
-      <Text style={textStyle}>
-        {words.map((token, i) => {
-          if (/^\s+$/.test(token) || token.length === 0) return token;
-          return (
-            <Text
-              key={`${blk.block_id}_w${i}`}
-              onPress={() => openTranslate(blk, token)}
-              suppressHighlighting={false}
-            >
-              {token}
-            </Text>
-          );
-        })}
+      <Text
+        selectable
+        style={[
+          textStyle,
+          showTranslated && flippedMeta
+            ? {
+                writingDirection: flippedMeta.rtl ? "rtl" : "ltr",
+                textAlign: flippedMeta.rtl ? "right" : "left",
+              }
+            : null,
+        ]}
+      >
+        {shownText}
       </Text>
     );
   };
@@ -247,7 +462,10 @@ export function ReflowView({
       <ScrollView
         ref={scrollRef}
         onScroll={handleScroll}
-        scrollEventThrottle={32}
+        onContentSizeChange={(_w, h) => {
+          if (shouldRestoreScroll && h >= initialScrollY) attemptScrollRestore();
+        }}
+        scrollEventThrottle={16}
         style={{ flex: 1, minWidth: 0 }}
         contentContainerStyle={{
           paddingHorizontal: isWide ? 44 : 20,
@@ -257,34 +475,42 @@ export function ReflowView({
         }}
       >
         <View style={{ width: "100%", maxWidth: isWide ? columnMaxWidth : "100%", gap: 20 }}>
-          {/* Calm Omaread-style opening header — straight into prose */}
-          <View style={{ gap: 6, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: border }}>
+          {/* Storybook Forest botanical vignette + centered editorial chapter title */}
+          <View style={{ alignItems: "center", gap: 6, paddingBottom: 18, borderBottomWidth: 1, borderBottomColor: border }}>
+            {!isNight && (
+              <Image
+                source={STORYBOOK_ASSETS.chapterVignette}
+                style={[{ width: isWide ? 240 : 190, height: isWide ? 82 : 66 }, paperBlendStyle as object]}
+                resizeMode="contain"
+              />
+            )}
             <Text
               style={{
                 fontFamily: sansFont,
                 fontSize: 11,
                 fontWeight: "700",
-                color: muted,
-                letterSpacing: 0.9,
+                color: isNight ? colors.gold : colors.forest,
+                letterSpacing: 1.0,
                 textTransform: "uppercase",
               }}
             >
-              {sourceLanguage === "sa" ? "Sanskrit Edition" : "Reflow Edition"}
+              {sourceLanguage === "sa" ? "Sanskrit Edition" : "Chapter 1"}
             </Text>
             <Text
               style={{
                 fontFamily: bodyFont,
-                fontSize: Math.round(typography.fontSize * (isWide ? 1.55 : 1.4)),
-                lineHeight: Math.round(typography.fontSize * (isWide ? 1.55 : 1.4) * 1.24),
+                fontSize: Math.round(typography.fontSize * (isWide ? 1.6 : 1.42)),
+                lineHeight: Math.round(typography.fontSize * (isWide ? 1.6 : 1.42) * 1.24),
                 fontWeight: "700",
-                color: ink,
+                color: isNight ? "#F2EDE2" : colors.espresso,
                 letterSpacing: -0.4,
+                textAlign: "center",
               }}
             >
               {documentTitle}
             </Text>
             {author ? (
-              <Text style={{ fontFamily: sansFont, fontSize: 13, color: muted }}>
+              <Text style={{ fontFamily: sansFont, fontSize: 13, color: muted, textAlign: "center" }}>
                 {author}
               </Text>
             ) : null}
@@ -296,43 +522,189 @@ export function ReflowView({
           </View>
           {blocks.map((blk, idx) => {
             const isActive = activeBlock?.block_id === blk.block_id;
+            const showSelectionBar = selectionBarBlockId === blk.block_id;
             const dimmed = typography.focusBeam && !isActive;
             const prevText = blocks[idx - 1]?.text ?? "";
             const nextText = blocks[idx + 1]?.text ?? "";
+            const hlId = blockHighlights[blk.block_id];
+            const hlSwatch = hlId ? HIGHLIGHT_SWATCHES.find((s) => s.id === hlId) : null;
+            const hlBg = hlSwatch ? (isNight ? hlSwatch.darkBg : hlSwatch.bg) : "transparent";
+            const activeSnippet = showSelectionBar && selectedSnippet ? selectedSnippet : blk.text;
+            const showDecode = canDecodeBlock(blk, activeSnippet);
+            const flipped = flippedBlocks[blk.block_id];
+            const flippedLangMeta = flipped ? getTranslateLanguage(flipped.lang) : null;
 
             return (
               <View
                 key={blk.block_id}
+                nativeID={blk.block_id}
                 onLayout={(e) => {
                   blockOffsets.current[blk.block_id] = e.nativeEvent.layout.y;
                 }}
                 style={{
                   opacity: dimmed ? 0.28 : 1,
-                  paddingLeft: isActive && typography.focusBeam ? 12 : 0,
+                  paddingLeft: isActive && typography.focusBeam ? 12 : hlSwatch ? 10 : 0,
+                  paddingRight: hlSwatch ? 10 : 0,
+                  paddingVertical: hlSwatch ? 8 : 0,
+                  borderRadius: hlSwatch ? 12 : 0,
+                  backgroundColor: hlBg,
                   borderLeftWidth: isActive && typography.focusBeam ? 3 : 0,
                   borderLeftColor: colors.gold,
                   gap: 8,
                 }}
               >
-                {blk.type === "heading" && (
-                  <Pressable onPress={() => handleSelectBlock(blk, idx)}>
-                    <Text
-                      style={{
-                        fontFamily: bodyFont,
-                        fontSize: Math.round(typography.fontSize * 1.45),
-                        lineHeight: Math.round(typography.fontSize * 1.45 * 1.32),
-                        fontWeight: "700",
-                        color: ink,
-                      }}
+                {/* Storybook warm-cream Floating Selection Bar matching reference popover */}
+                {showSelectionBar && blk.type !== "figure" && blk.type !== "table" && (
+                  <View
+                    accessibilityRole="toolbar"
+                    accessibilityLabel="Passage actions"
+                    className="flex-row flex-wrap items-center gap-1.5"
+                    style={{
+                      alignSelf: "flex-start",
+                      backgroundColor: isNight ? "#24211B" : colors.surface,
+                      borderRadius: 14,
+                      paddingHorizontal: 10,
+                      paddingVertical: 7,
+                      borderWidth: 1.2,
+                      borderColor: isNight ? "#403B31" : "#D6CCBA",
+                      ...(Platform.OS === "web"
+                        ? ({ boxShadow: "0 10px 24px rgba(59,36,20,0.12)" } as Record<string, unknown>)
+                        : {}),
+                    }}
+                  >
+                    <View className="flex-row items-center gap-1.5" style={{ paddingRight: 4 }}>
+                      {HIGHLIGHT_SWATCHES.map((sw) => {
+                        const picked = hlId === sw.id;
+                        return (
+                          <Pressable
+                            key={sw.id}
+                            onPress={() => handleHighlightPick(blk, sw.id)}
+                            accessibilityRole="button"
+                            accessibilityLabel={sw.label}
+                            accessibilityState={{ selected: picked }}
+                            style={{
+                              width: 18,
+                              height: 18,
+                              borderRadius: 9,
+                              backgroundColor: sw.dot,
+                              borderWidth: picked ? 2 : 1,
+                              borderColor: picked ? colors.forest : "rgba(29,27,24,0.22)",
+                            }}
+                          />
+                        );
+                      })}
+                    </View>
+
+                    <View style={{ width: 1, height: 16, backgroundColor: border }} />
+
+                    <Pressable
+                      onPress={() => openTranslate(blk, activeSnippet)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Translate passage"
+                      className="flex-row items-center gap-1"
+                      style={{ paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8 }}
                     >
-                      {blk.text}
-                    </Text>
+                      <GlobeIcon size={13} color={isNight ? colors.gold : colors.forest} />
+                      <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "700", color: ink }}>
+                        Translate
+                      </Text>
+                    </Pressable>
+
+                    {showDecode && (
+                      <Pressable
+                        onPress={() => {
+                          skipAutoScrollRef.current = true;
+                          setFormulaTarget({
+                            blockId: blk.block_id,
+                            equation: activeSnippet,
+                            context: `${prevText} ${nextText}`,
+                          });
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Decode symbols or term"
+                        className="flex-row items-center gap-1"
+                        style={{ paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8 }}
+                      >
+                        <SparkleIcon size={12} color={colors.terracotta} />
+                        <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "700", color: ink }}>
+                          Decode
+                        </Text>
+                      </Pressable>
+                    )}
+
+                    <Pressable
+                      onPress={() => {
+                        setNoteBlockId(null);
+                        setTranslateTarget(null);
+                        setAskResult(null);
+                        setAskBlockId((cur) => (cur === blk.block_id ? null : blk.block_id));
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Ask Akshu"
+                      style={{ paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8 }}
+                    >
+                      <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "700", color: ink }}>
+                        Ask Akshu
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => {
+                        setAskBlockId(null);
+                        setTranslateTarget(null);
+                        setNoteBlockId((cur) => (cur === blk.block_id ? null : blk.block_id));
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Add note"
+                      className="flex-row items-center gap-1"
+                      style={{ paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8 }}
+                    >
+                      <BookmarkIcon size={12} color={ink} />
+                      <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "700", color: ink }}>
+                        Note
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => handleCopyText(blk, activeSnippet)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Copy passage"
+                      style={{ paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8 }}
+                    >
+                      <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "700", color: copiedBlockId === blk.block_id ? colors.forest : ink }}>
+                        {copiedBlockId === blk.block_id ? "Copied" : "Copy"}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => {
+                        setSelectionBarBlockId(null);
+                        setSelectedSnippet(null);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Close passage toolbar"
+                      style={{ paddingHorizontal: 4, paddingVertical: 3 }}
+                    >
+                      <CloseIcon size={12} color={muted} />
+                    </Pressable>
+                  </View>
+                )}
+
+                {blk.type === "heading" && (
+                  <Pressable onPress={() => openSelectionBar(blk, idx)}>
+                    {renderPassageText(blk, {
+                      fontFamily: bodyFont,
+                      fontSize: Math.round(typography.fontSize * 1.45),
+                      lineHeight: Math.round(typography.fontSize * 1.45 * 1.32),
+                      fontWeight: "700",
+                      color: ink,
+                    })}
                   </Pressable>
                 )}
 
                 {blk.type === "paragraph" && (
-                  <Pressable onPress={() => handleSelectBlock(blk, idx)}>
-                    {renderTappableText(blk, {
+                  <Pressable onPress={() => openSelectionBar(blk, idx)}>
+                    {renderPassageText(blk, {
                       fontFamily: bodyFont,
                       fontSize: typography.fontSize,
                       lineHeight: Math.round(typography.fontSize * lineMult),
@@ -343,7 +715,7 @@ export function ReflowView({
 
                 {blk.type === "quote" && (
                   <Pressable
-                    onPress={() => handleSelectBlock(blk, idx)}
+                    onPress={() => openSelectionBar(blk, idx)}
                     style={{
                       borderLeftWidth: 3.5,
                       borderLeftColor: colors.terracotta,
@@ -351,7 +723,7 @@ export function ReflowView({
                       paddingVertical: 6,
                     }}
                   >
-                    {renderTappableText(blk, {
+                    {renderPassageText(blk, {
                       fontFamily: bodyFont,
                       fontSize: typography.fontSize + 1,
                       lineHeight: Math.round((typography.fontSize + 1) * lineMult),
@@ -363,14 +735,14 @@ export function ReflowView({
 
                 {blk.type === "footnote" && (
                   <Pressable
-                    onPress={() => handleSelectBlock(blk, idx)}
+                    onPress={() => openSelectionBar(blk, idx)}
                     style={{
                       borderTopWidth: 1,
                       borderTopColor: border,
                       paddingTop: 10,
                     }}
                   >
-                    {renderTappableText(blk, {
+                    {renderPassageText(blk, {
                       fontFamily: sansFont,
                       fontSize: Math.max(12, typography.fontSize - 5),
                       lineHeight: Math.round(Math.max(12, typography.fontSize - 5) * 1.65),
@@ -543,50 +915,198 @@ export function ReflowView({
                   </Pressable>
                 )}
 
-                {/* Compact active block action bar (tucked off headings for calm opening hierarchy) */}
-                {isActive && blk.type !== "heading" && (
-                  <View className="flex-row flex-wrap items-center gap-2" style={{ marginTop: 2 }}>
-                    <Pressable
-                      onPress={() => openPeek(blk)}
-                      className="flex-row items-center gap-1.5"
+                {/* Original / Translated / Side-by-side pill toggle when a passage is flipped */}
+                {flipped && flippedLangMeta && (
+                  <View
+                    className="flex-row items-center"
+                    style={{
+                      alignSelf: "flex-start",
+                      backgroundColor: cardBg,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: border,
+                      padding: 2,
+                      gap: 2,
+                    }}
+                  >
+                    {(
+                      [
+                        { id: "original", label: "Original" },
+                        { id: "translated", label: flippedLangMeta.label },
+                        { id: "split", label: "Side-by-side" },
+                      ] as const
+                    ).map((opt) => {
+                      const active = flipped.viewMode === opt.id;
+                      return (
+                        <Pressable
+                          key={opt.id}
+                          onPress={() => {
+                            skipAutoScrollRef.current = true;
+                            setFlippedBlocks((prev) => {
+                              const cur = prev[blk.block_id];
+                              if (!cur) return prev;
+                              return { ...prev, [blk.block_id]: { ...cur, viewMode: opt.id } };
+                            });
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel={opt.id === "original" ? "Show original text" : `Show ${opt.label}`}
+                          style={{
+                            paddingHorizontal: 11,
+                            paddingVertical: 4,
+                            borderRadius: 999,
+                            backgroundColor: active ? colors.forest : "transparent",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontFamily: sansFont,
+                              fontSize: 10.5,
+                              fontWeight: "700",
+                              color: active ? "#FFFDF8" : ink,
+                            }}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
+
+                {noteSavedId === blk.block_id && noteBlockId !== blk.block_id && (
+                  <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "600", color: isNight ? colors.gold : colors.teal }}>
+                    Note saved to Vault.
+                  </Text>
+                )}
+
+                {/* Inline Note editor */}
+                {noteBlockId === blk.block_id && (
+                  <View
+                    style={{
+                      backgroundColor: surfaceBg,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: border,
+                      padding: 12,
+                      gap: 8,
+                    }}
+                  >
+                    <Text style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "700", color: muted, letterSpacing: 0.6 }}>
+                      ADD NOTE TO VAULT · {blk.block_id}
+                    </Text>
+                    <TextInput
+                      value={noteDraft}
+                      onChangeText={setNoteDraft}
+                      multiline
+                      placeholder="Write a quick takeaway or reminder…"
+                      placeholderTextColor={muted}
                       style={{
-                        paddingHorizontal: 10,
-                        paddingVertical: 5,
-                        borderRadius: 999,
+                        fontFamily: sansFont,
+                        fontSize: 13,
+                        color: ink,
+                        minHeight: 54,
                         backgroundColor: cardBg,
+                        borderRadius: 8,
+                        padding: 9,
                         borderWidth: 1,
                         borderColor: border,
                       }}
-                    >
-                      <EyeIcon size={13} color={colors.teal} />
-                      <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: colors.teal }}>
-                        Peek Original Page
-                      </Text>
-                    </Pressable>
-
-                    {blk.type !== "figure" && blk.type !== "table" && (
+                    />
+                    <View className="flex-row items-center justify-end gap-2">
                       <Pressable
-                        onPress={() => openTranslate(blk, blk.text)}
-                        className="flex-row items-center gap-1.5"
+                        onPress={() => setNoteBlockId(null)}
+                        style={{ paddingHorizontal: 10, paddingVertical: 6 }}
+                      >
+                        <Text style={{ fontFamily: sansFont, fontSize: 12, color: muted }}>Cancel</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => handleSaveNote(blk)}
                         style={{
-                          paddingHorizontal: 10,
-                          paddingVertical: 5,
+                          paddingHorizontal: 13,
+                          paddingVertical: 6,
                           borderRadius: 999,
+                          backgroundColor: colors.teal,
+                        }}
+                      >
+                        <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.surface }}>
+                          Save Note
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                )}
+
+                {/* Inline Ask Akshu drawer */}
+                {askBlockId === blk.block_id && (
+                  <View
+                    style={{
+                      backgroundColor: surfaceBg,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: border,
+                      padding: 12,
+                      gap: 8,
+                    }}
+                  >
+                    <View className="flex-row items-center justify-between">
+                      <View className="flex-row items-center gap-2">
+                        <Image
+                          source={STORYBOOK_ASSETS.akshuBear}
+                          style={[{ width: 32, height: 32, borderRadius: 16 }, isNight ? {} : (paperBlendStyle as object)]}
+                          resizeMode="contain"
+                        />
+                        <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: isNight ? colors.gold : colors.forest }}>
+                          Ask Akshu · {blk.block_id}
+                        </Text>
+                        <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: colors.sageWash }}>
+                          <Text style={{ fontFamily: sansFont, fontSize: 9.5, fontWeight: "700", color: colors.forest }}>● Live</Text>
+                        </View>
+                      </View>
+                      <Pressable onPress={() => setAskBlockId(null)} accessibilityLabel="Close Ask Akshu">
+                        <CloseIcon size={13} color={muted} />
+                      </Pressable>
+                    </View>
+                    <View className="flex-row items-center gap-2">
+                      <TextInput
+                        value={askDraft}
+                        onChangeText={setAskDraft}
+                        placeholder="Ask about this passage…"
+                        placeholderTextColor={muted}
+                        onSubmitEditing={() => void handleSubmitAsk(blk)}
+                        style={{
+                          flex: 1,
+                          fontFamily: sansFont,
+                          fontSize: 13,
+                          color: ink,
                           backgroundColor: cardBg,
+                          borderRadius: 8,
+                          paddingHorizontal: 10,
+                          paddingVertical: 7,
                           borderWidth: 1,
                           borderColor: border,
                         }}
+                      />
+                      <Pressable
+                        disabled={askLoading}
+                        onPress={() => void handleSubmitAsk(blk)}
+                        style={{
+                          paddingHorizontal: 12,
+                          paddingVertical: 7,
+                          borderRadius: 999,
+                          backgroundColor: colors.terracotta,
+                          opacity: askLoading ? 0.6 : 1,
+                        }}
                       >
-                        <GlobeIcon size={13} color={colors.terracotta} />
-                        <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: colors.terracotta }}>
-                          Translate Block
+                        <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.surface }}>
+                          {askLoading ? "…" : "Ask"}
                         </Text>
                       </Pressable>
+                    </View>
+                    {askResult && (
+                      <Text style={{ fontFamily: bodyFont, fontSize: 13.5, lineHeight: 20, color: ink }}>
+                        {askResult.answer_text}
+                      </Text>
                     )}
-
-                    <Text style={{ fontFamily: sansFont, fontSize: 10, color: muted }}>
-                      {blk.block_id} · p.{blk.page_number}
-                    </Text>
                   </View>
                 )}
 
@@ -599,6 +1119,18 @@ export function ReflowView({
                       target={translateTarget}
                       isNight={isNight}
                       onFallbackChange={setTranslateFallback}
+                      onApplyInline={(translatedText, languageCode) => {
+                        skipAutoScrollRef.current = true;
+                        setFlippedBlocks((prev) => ({
+                          ...prev,
+                          [blk.block_id]: {
+                            text: translatedText,
+                            lang: languageCode,
+                            viewMode: "translated",
+                          },
+                        }));
+                        setTranslateTarget(null);
+                      }}
                       onClose={() => setTranslateTarget(null)}
                     />
                   </View>
@@ -725,6 +1257,18 @@ export function ReflowView({
                   target={translateTarget}
                   isNight={isNight}
                   onFallbackChange={setTranslateFallback}
+                  onApplyInline={(translatedText, languageCode) => {
+                    skipAutoScrollRef.current = true;
+                    setFlippedBlocks((prev) => ({
+                      ...prev,
+                      [translateTarget.blockId]: {
+                        text: translatedText,
+                        lang: languageCode,
+                        viewMode: "translated",
+                      },
+                    }));
+                    setTranslateTarget(null);
+                  }}
                   onClose={() => setTranslateTarget(null)}
                 />
               ) : (
