@@ -52,6 +52,7 @@ COPY --from=builder --chown=akshara:akshara /app/schemas /app/schemas
 COPY --from=builder --chown=akshara:akshara /app/services /app/services
 COPY --from=builder --chown=akshara:akshara /app/core /app/core
 COPY --from=builder --chown=akshara:akshara /app/providers /app/providers
+COPY --chown=akshara:akshara web_dist /app/web
 
 RUN mkdir -p /app/data && chown -R akshara:akshara /app/data
 
@@ -60,6 +61,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     AKSHARA_STORAGE_DIR="/app/data" \
+    AKSHARA_WEB_DIST_DIR="/app/web" \
     PORT="8000"
 
 USER akshara

@@ -60,3 +60,28 @@ def test_cors_allows_expo_app_and_comma_separated_origins() -> None:
 
     cfg = Settings(_env_file=None, CORS_ORIGINS="https://akshara.expo.app, http://localhost:8081")
     assert cfg.cors_origins == ["https://akshara.expo.app", "http://localhost:8081"]
+
+
+def test_serves_static_expo_web_routes_and_keeps_api_404(tmp_path) -> None:
+    from akshara_api.config import Settings
+    from akshara_api.main import create_app
+
+    web = tmp_path / "web"
+    (web / "doc").mkdir(parents=True)
+    (web / "_expo" / "static").mkdir(parents=True)
+    (web / "index.html").write_text("<html>home</html>", encoding="utf-8")
+    (web / "reader.html").write_text("<html>reader</html>", encoding="utf-8")
+    (web / "doc" / "[id].html").write_text("<html>doc-route</html>", encoding="utf-8")
+    (web / "_expo" / "static" / "app.js").write_text("console.log('ok')", encoding="utf-8")
+
+    web_app = create_app(Settings(_env_file=None, storage_dir=tmp_path / "data", AKSHARA_WEB_DIST_DIR=web))
+    c = TestClient(web_app)
+    assert c.get("/").text == "<html>home</html>"
+    assert c.get("/reader").text == "<html>reader</html>"
+    assert c.get("/doc/sample_attention").text == "<html>doc-route</html>"
+    asset = c.get("/_expo/static/app.js")
+    assert asset.status_code == 200 and "immutable" in asset.headers.get("cache-control", "")
+    assert c.get("/v1/does-not-exist").status_code == 404
+    assert c.get("/%2e%2e/secret").status_code in {200, 404}
+    assert "secret" not in c.get("/%2e%2e/secret").text
+    assert c.get("/health").status_code == 200

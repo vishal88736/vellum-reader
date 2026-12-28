@@ -30,3 +30,5 @@ launch-v3/
 launch-v4/
 data/
 apps/api/data/
+apps/api/web_dist/*
+!apps/api/web_dist/.gitkeep

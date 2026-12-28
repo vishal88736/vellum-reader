@@ -5,10 +5,12 @@ import logging
 import fcntl
 import tempfile
 import sqlite3
+from pathlib import Path
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
 from akshara_api.config import Settings, get_settings
 from akshara_api.routes import comics_router, documents_router, voice_router
@@ -149,15 +151,55 @@ def create_app(
     async def health_providers() -> dict[str, object]:
         return application.state.provider_registry.health_summary()
 
-    @application.get("/", tags=["system"])
-    async def root() -> dict[str, str]:
-        return {"service": cfg.app_name, "version": cfg.version, "health": "/health"}
+    web_root = cfg.web_dist_dir.resolve() if cfg.web_dist_dir else None
+    has_web_app = bool(web_root and (web_root / "index.html").is_file())
+
+    if not has_web_app:
+        @application.get("/", tags=["system"])
+        async def root() -> dict[str, str]:
+            return {"service": cfg.app_name, "version": cfg.version, "health": "/health"}
 
     application.state.jobs = configure_jobs(application)
 
     application.include_router(documents_router)
     application.include_router(comics_router)
     application.include_router(voice_router)
+
+    if has_web_app and web_root is not None:
+        _api_prefixes = ("v1/", "api/", "docs", "redoc", "openapi.json", "health", "ready")
+
+        @application.get("/{full_path:path}", include_in_schema=False)
+        async def serve_web_app(full_path: str) -> FileResponse:
+            clean = full_path.strip("/")
+            if clean and (clean in {"v1", "api"} or clean.startswith(_api_prefixes)):
+                raise HTTPException(status_code=404, detail="Not found")
+            if clean.startswith(("_expo/", "assets/")):
+                direct = (web_root / clean).resolve()
+                if direct.is_file() and direct.is_relative_to(web_root):
+                    return FileResponse(direct, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+                raise HTTPException(status_code=404, detail="Not found")
+
+            candidates: list[Path] = []
+            if not clean:
+                candidates.append(web_root / "index.html")
+            else:
+                direct = (web_root / clean).resolve()
+                if direct.is_relative_to(web_root):
+                    candidates.append(direct)
+                html_variant = (web_root / f"{clean}.html").resolve()
+                if html_variant.is_relative_to(web_root):
+                    candidates.append(html_variant)
+                if clean.startswith("doc/"):
+                    candidates.append(web_root / "doc" / "[id].html")
+                candidates.append(web_root / "index.html")
+
+            for candidate in candidates:
+                if candidate.is_file() and candidate.resolve().is_relative_to(web_root):
+                    is_asset = clean.startswith(("_expo/static/", "assets/"))
+                    cache = "public, max-age=31536000, immutable" if is_asset else "no-cache"
+                    return FileResponse(candidate, headers={"Cache-Control": cache})
+
+            raise HTTPException(status_code=404, detail="Not found")
 
     return application
 

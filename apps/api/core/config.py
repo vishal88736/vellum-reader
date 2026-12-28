@@ -103,6 +103,10 @@ class Settings(BaseSettings):
         default_factory=lambda: Path("data"),
         validation_alias=AliasChoices("AKSHARA_STORAGE_DIR", "STORAGE_DIR"),
     )
+    web_dist_dir: Path | None = Field(
+        default=None,
+        validation_alias=AliasChoices("AKSHARA_WEB_DIST_DIR", "WEB_DIST_DIR"),
+    )
     max_upload_mb: int = Field(
         default=50,
         ge=1,

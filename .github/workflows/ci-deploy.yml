@@ -48,6 +48,14 @@ jobs:
           EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'http://localhost:8000' }}
         run: npx expo export --platform web --output-dir dist
 
+      - name: Upload Expo Web bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: expo-web-dist
+          path: apps/app/dist
+          if-no-files-found: error
+          retention-days: 7
+
   test-api:
     name: FastAPI Tests & Docker Build
     runs-on: ubuntu-latest
@@ -73,7 +81,7 @@ jobs:
 
   deploy-api-aws:
     name: Build & Deploy API to AWS
-    needs: [test-api]
+    needs: [test-api, test-js]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
@@ -109,6 +117,13 @@ jobs:
         if: steps.check.outputs.enabled == 'true'
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Download Expo Web bundle into API image context
+        if: steps.check.outputs.enabled == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: expo-web-dist
+          path: apps/api/web_dist
 
       - name: Build and push image to ECR
         if: steps.check.outputs.enabled == 'true'
