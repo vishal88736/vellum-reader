@@ -1,7 +1,7 @@
 import { Modal } from "react-native";
 import { TranslateLanguagePicker } from "@/components/reader/LanguagePicker";
 import { stories } from "@/lib/stories";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AkshuMascot } from "@akshara/akshu";
 import { colors, fontFamilies } from "@akshara/tokens";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -31,7 +31,7 @@ import { ReflowView } from "@/components/reader/ReflowView";
 import { TypographySheet } from "@/components/reader/TypographySheet";
 import {
   SAMPLE_DOCUMENTS,
-  fetchDocumentBlocks,
+  fetchDocumentBlocks, fetchOutline, sourceChapter,
   fetchDocuments,
   fetchDocumentStatus,
   translateStoredBlock,
@@ -70,7 +70,7 @@ const TOOLBAR_SHADOW = Platform.select<ViewStyle>({
 });
 
 export default function UnifiedDocumentScreen() {
-  const { id, mode: modeParam, tool } = useLocalSearchParams<{ id: string; mode?: string; tool?: string }>();
+  const { id, mode: modeParam, tool, source } = useLocalSearchParams<{ source?: string; id: string; mode?: string; tool?: string }>();
   const documentId = id ?? "sample_attention";
   const router = useRouter();
   const { width } = useWindowDimensions();
@@ -103,8 +103,8 @@ export default function UnifiedDocumentScreen() {
   const readScrollYRef = useRef(0);
   const preferActiveBlockOnMountRef = useRef(false);
 
-  useEffect(() => {
-    setHydrated(true);
+  const consumeRestore = useCallback(() => {
+    preferActiveBlockOnMountRef.current = false;
   }, []);
 
   // Always reveal the top bar when switching modes (Read / Podcast / Comic)
@@ -137,20 +137,31 @@ export default function UnifiedDocumentScreen() {
   const [translationAttempt, setTranslationAttempt] = useState(0);
   const savedChapter = useAksharaStore((s) => s.progressByDoc[documentId]?.chapterIndex);
   const upsertDocument = useAksharaStore((s) => s.upsertDocument);
-  const [chapter, setChapter] = useState(savedChapter ?? doc.current_chapter);
+  const initialChapter = sourceChapter(source ?? "") ?? savedChapter ?? doc.current_chapter;
+  const [chapter, setChapter] = useState(initialChapter);
+  const pendingSource = useRef<string | undefined>(source);
+  const [jumpVersion, setJumpVersion] = useState(0);
   const [chapterMenu, setChapterMenu] = useState(false);
   const [retry, setRetry] = useState(0);
   const [statusText, setStatusText] = useState("Opening book…");
   const blocks = blocksByDoc[documentId] ?? [];
 
   useEffect(() => {
-    setChapter(useAksharaStore.getState().progressByDoc[documentId]?.chapterIndex ?? doc.current_chapter);
+    pendingSource.current = source;
+    const restore = () => {
+      const progress = useAksharaStore.getState().progressByDoc[documentId];
+      setChapter(sourceChapter(source ?? "") ?? progress?.chapterIndex ?? doc.current_chapter);
+      setHydrated(true);
+    };
     setChapterMenu(false);
     readScrollYRef.current = 0;
     preferActiveBlockOnMountRef.current = false;
-  }, [documentId]);
+    if (useAksharaStore.persist.hasHydrated()) restore();
+    else return useAksharaStore.persist.onFinishHydration(restore);
+  }, [documentId, source]);
 
   useEffect(() => {
+    if (!hydrated) return;
     setActiveDocId(documentId);
     recordActivity("read", { docTitle: doc.title });
     if (modeParam === "read" || modeParam === "comic" || modeParam === "listen") {
@@ -160,13 +171,34 @@ export default function UnifiedDocumentScreen() {
       setReaderMode("read");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [documentId, modeParam, setActiveDocId, setReaderMode]);
+  }, [hydrated, documentId, modeParam, setActiveDocId, setReaderMode]);
 
   useEffect(() => {
+    if (!hydrated) return;
     let alive = true;
+    readScrollYRef.current = 0;
     setLoading(true);
     setChromeVisible(true);
     setError(null);
+    const showBlocks = (items: typeof blocks) => {
+      const state = useAksharaStore.getState();
+      const saved = state.progressByDoc[documentId];
+      const wanted = pendingSource.current ?? (saved?.chapterIndex === chapter ? saved.blockId : undefined);
+      const index = Math.max(0, items.findIndex(b => b.block_id === wanted));
+      const target = items[index];
+      if (!target) return;
+      preferActiveBlockOnMountRef.current = index > 0;
+      pendingSource.current = undefined;
+      setDocumentBlocks(documentId, items);
+      setActiveBlockId(target.block_id);
+      if (saved?.blockId !== target.block_id || saved.chapterIndex !== chapter) {
+        const total = state.documents.find(d => d.id === documentId)?.total_chapters ?? 1;
+        state.updateProgress(documentId, {
+          blockId: target.block_id, chapterIndex: chapter, pageNumber: target.page_number,
+          ratio: (chapter + index / items.length) / Math.max(total, chapter + 1),
+        });
+      }
+    };
     const load = async () => {
       if (!isSampleDocument(documentId)) {
         let status = await fetchDocumentStatus(documentId);
@@ -199,28 +231,13 @@ export default function UnifiedDocumentScreen() {
       .then((items) => {
         if (!alive) return;
         if (!items.length) throw new Error("No readable text was found in this chapter.");
-        setDocumentBlocks(documentId, items);
-        const state = useAksharaStore.getState();
-        const first = items[0];
-        if (first && state.progressByDoc[documentId]?.chapterIndex !== chapter) {
-          const total = state.documents.find((d) => d.id === documentId)?.total_chapters ?? 1;
-          state.updateProgress(documentId, {
-            blockId: first.block_id,
-            chapterIndex: chapter,
-            pageNumber: first.page_number,
-            ratio: chapter / Math.max(total, chapter + 1),
-          });
-        }
-        if (items[0] && (!activeBlockId || !items.some((b) => b.block_id === activeBlockId))) {
-          setActiveBlockId(items[0].block_id);
-        }
+        showBlocks(items);
       })
       .catch(async (err) => {
         const cached = (await getOfflineBlocks(documentId))?.filter((b) => b.chapter_index === chapter);
         if (!alive) return;
         if (cached && cached.length > 0) {
-          setDocumentBlocks(documentId, cached);
-          if (cached[0]) setActiveBlockId(cached[0].block_id);
+          showBlocks(cached);
           return;
         }
         setError(err instanceof Error ? err.message : "Failed to load document.");
@@ -232,11 +249,24 @@ export default function UnifiedDocumentScreen() {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [documentId, chapter, retry]);
+  }, [hydrated, documentId, chapter, retry, source]);
 
+  const [outline,setOutline] = useState<Awaited<ReturnType<typeof fetchOutline>>>();
+  useEffect(() => {
+    let cancelled = false;
+    setOutline(undefined);
+    if (hydrated && doc.status === "ready" && !isSampleDocument(documentId) && doc.total_blocks > 0) {
+      void fetchOutline(documentId).then(data => {
+        if (!cancelled) setOutline(data);
+      }).catch(() => {});
+    }
+    return () => { cancelled = true; };
+  }, [hydrated, documentId, doc.status, doc.total_blocks]);
+  const paper = Boolean(outline?.research);
+  const translated = useRef(new Map<string,Record<string,string>>());
   const translationKey = [documentId,chapter,targetLanguage].join("/");
   const translating = translateChapter && readerMode === "read" && targetLanguage !== doc.detected_language;
-  const lines = useMemo(() => translation.key === translationKey ? translation.lines : {},
+  const lines = useMemo(() => translation.key === translationKey ? translation.lines : translated.current.get(translationKey) ?? {},
     [translation.key, translation.lines, translationKey]);
   const displayedBlocks = useMemo(() => translating
     ? blocks.map(b => lines[b.block_id] ? {...b, text:lines[b.block_id]!} : b)
@@ -251,9 +281,10 @@ export default function UnifiedDocumentScreen() {
       try {
         for (const block of pending) {
           if(signal.aborted) return;
-          const text = block.type==="equation" || !block.text.trim() ? block.text :
+          const text = block.type==="equation" || block.type==="table" || !block.text.trim() ? block.text :
             await translateStoredBlock(documentId,block.block_id,targetLanguage,signal);
           if(signal.aborted) return;
+          translated.current.set(translationKey,{...translated.current.get(translationKey),[block.block_id]:text});
           setTranslation(prev=>({...prev,lines:{...prev.lines,[block.block_id]:text}}));
         }
       } catch {
@@ -263,6 +294,31 @@ export default function UnifiedDocumentScreen() {
     void translate();
     return ()=>controller.abort();
   },[translating,loading,translationKey,blocks,translationAttempt]);
+
+  function openSource(blockId: string) {
+    const next = sourceChapter(blockId) ?? chapter;
+    setAskSheetTrigger(0);
+    setChapterMenu(false);
+    setTranslateChapter(false);
+    readScrollYRef.current = 0;
+    if (next !== chapter) {
+      pendingSource.current = blockId;
+      setLoading(true);
+      setChapter(next);
+    } else {
+      const idx = blocks.findIndex(b => b.block_id === blockId);
+      const target = blocks[idx];
+      if (!target) return;
+      preferActiveBlockOnMountRef.current = true;
+      setActiveBlockId(blockId);
+      useAksharaStore.getState().updateProgress(documentId, {
+        blockId, chapterIndex: chapter, pageNumber: target.page_number,
+        ratio: (chapter + idx / blocks.length) / Math.max(1, doc.total_chapters),
+      });
+      setJumpVersion(n => n+1);
+    }
+    setReaderMode("read");
+  }
 
   // The static [id] page has no document title until the client resolves the URL.
   if (!hydrated) return <View style={{ flex: 1, backgroundColor: colors.parchment }} />;
@@ -352,7 +408,7 @@ export default function UnifiedDocumentScreen() {
                 {doc.total_chapters > 1 && <ChevronDownIcon size={13} color={muted} />}
               </View>
               <Text numberOfLines={1} style={{ fontFamily: sansFont, fontSize: 10.5, color: muted }}>
-                Ch. {chapter + 1} · {doc.author}
+                {outline?.labels[chapter] ?? `Ch. ${chapter+1}`} · {doc.author}
               </Text>
             </Pressable>
           </View>
@@ -479,7 +535,7 @@ export default function UnifiedDocumentScreen() {
             </Pressable>
             <Pressable onPress={() => setChapterMenu(!chapterMenu)} accessibilityRole="button">
               <Text style={{ fontWeight: "700", color: ink }}>
-                Chapter {chapter + 1} of {doc.total_chapters} ▾
+                {paper ? "Section" : "Chapter"} {chapter + 1} of {doc.total_chapters} ▾
               </Text>
             </Pressable>
             <Pressable
@@ -491,19 +547,19 @@ export default function UnifiedDocumentScreen() {
             </Pressable>
           </View>
           {chapterMenu && (
-            <ScrollView horizontal contentContainerStyle={{ gap: 6 }}>
+            <ScrollView style={{maxHeight:225}} contentContainerStyle={{ gap: 4, padding: 8 }}>
               {Array.from({ length: doc.total_chapters }, (_, i) => (
                 <Pressable
                   key={i}
                   accessibilityRole="button"
-                  accessibilityLabel={`Chapter ${i + 1}`}
+                  accessibilityLabel={outline?.labels[i] ?? `Chapter ${i + 1}`}
                   onPress={() => {
                     setChapter(i);
                     setChapterMenu(false);
                   }}
                   style={{ padding: 10, borderRadius: 10, backgroundColor: i === chapter ? colors.teal : subtlePill }}
                 >
-                  <Text style={{ color: i === chapter ? colors.surface : ink }}>{i + 1}</Text>
+                  <Text style={{ color: i === chapter ? colors.surface : ink }}>{outline?.labels[i] ?? `Chapter ${i+1}`}</Text>
                 </Pressable>
               ))}
             </ScrollView>
@@ -529,10 +585,13 @@ export default function UnifiedDocumentScreen() {
         </View>
       ) : readerMode === "read" ? (
         <ReflowView
+          key={jumpVersion}
+          onOpenSource={openSource}
           initialTool={tool}
           documentId={documentId}
           documentTitle={doc.title}
           sourceLanguage={translating ? targetLanguage : doc.detected_language}
+          paper={paper}
           totalChapters={doc.total_chapters}
           author={doc.author}
           blocks={displayedBlocks}
@@ -547,34 +606,26 @@ export default function UnifiedDocumentScreen() {
           onScrollPositionChange={(y) => {
             readScrollYRef.current = y;
           }}
-          onConsumeScrollRestore={() => {
-            preferActiveBlockOnMountRef.current = false;
-          }}
+          onConsumeScrollRestore={consumeRestore}
         />
       ) : readerMode === "comic" ? (
         <ComicView
+          paper={paper}
           documentId={documentId}
           documentTitle={doc.title}
           chapterIndex={chapter}
           blocks={blocks}
-          onOpenBlockInReadMode={(blockId) => {
-            preferActiveBlockOnMountRef.current = true;
-            setActiveBlockId(blockId);
-            setReaderMode("read");
-          }}
+          onOpenBlockInReadMode={openSource}
         />
       ) : (
         <VoiceStage
+          paper={paper}
           initialMode="podcast"
           documentId={documentId}
           documentTitle={doc.title}
           chapterIndex={chapter}
           blocks={blocks}
-          onCiteBlock={(blockId) => {
-            preferActiveBlockOnMountRef.current = true;
-            setActiveBlockId(blockId);
-            setReaderMode("read");
-          }}
+          onCiteBlock={openSource}
         />
       )}
 
@@ -604,7 +655,7 @@ export default function UnifiedDocumentScreen() {
             style={{ width: isWide ? Math.min(310, width * 0.32) : "100%", justifyContent: isWide ? "flex-start" : "space-between" }}
           >
             <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "600", color: muted }}>
-              Ch. {chapter + 1} · ~{minutesLeft} min left
+              {paper?"Sec.":"Ch."} {chapter + 1} · ~{minutesLeft} min left
             </Text>
             <View
               style={{

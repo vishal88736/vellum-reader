@@ -169,10 +169,12 @@ export default function HomeScreen() {
   useEffect(() => {
     if (section) scroll.current?.scrollTo({ y: offsets.current[section] ?? 0 });
   }, [section, visit]);
-  const inner = Math.min(width - (isWide ? 80 : 40), 1080);
+  const inner = isWide ? Math.min(Math.floor(width * .94), 1680) : width - 40;
   // Keep the illustrated scene in proportion on both wide and short windows.
-  const heroWidth = isWide ? Math.min(width - 48, 1180, Math.max(800, screenHeight * 1.36)) : width;
-  const shelfColumns = width >= 940 ? 5 : isWide ? 4 : width >= 540 ? 3 : 2;
+  const heroWidth = isWide ? inner : width;
+  const cropSky = isWide ? Math.max(0, Math.min(heroWidth * .012, heroWidth * .505 + 112 - screenHeight)) : 0;
+  const shelfColumns = Math.max(1, Math.min(shelfDocs.length, width >= 940 ? 5 : isWide ? 4 : width >= 540 ? 3 : 2));
+  const horizontalBooks = isWide && inner / shelfColumns >= 310;
   const shelfGap = isWide ? 22 : 14;
   const [invite, setInvite] = useState(false);
   const invitation =
@@ -182,12 +184,14 @@ export default function HomeScreen() {
       <ScrollView ref={scroll} contentContainerStyle={{ paddingBottom: isWide ? 0 : 96 }}>
         <AccountBar />
         <View style={{ alignSelf: "center", width: heroWidth, borderRadius: isWide ? 18 : 0, overflow: "hidden" }}>
+          <View style={{marginTop:-cropSky}}>
           <ForestHero
             width={heroWidth}
             start={() => openDocument(primaryDoc)}
             explore={() => router.navigate("/reader")}
             upload={isWide ? undefined : handleUpload}
           />
+          </View>
         </View>
         {/* Active upload feedback if user uploads straight from Home */}
         {uploadJob.active && (
@@ -252,9 +256,9 @@ export default function HomeScreen() {
         {/* === ONE BOOK, MANY WAYS TO READ === */}
         <View
           onLayout={(e) => (offsets.current.about = e.nativeEvent.layout.y)}
-          style={{ paddingHorizontal: isWide ? 40 : 20, paddingVertical: isWide ? 32 : 28, alignItems: "center" }}
+          style={{ paddingHorizontal: isWide ? 0 : 20, paddingVertical: isWide ? 32 : 28, alignItems: "center" }}
         >
-          <View style={{ width: "100%", maxWidth: 1080, gap: isWide ? 28 : 20 }}>
+          <View style={{ width: "100%", maxWidth: inner, gap: isWide ? 28 : 20 }}>
             <View className="flex-row items-center justify-center gap-2.5">
               <BotanicalSprig size={20} flip />
               <Text
@@ -288,7 +292,7 @@ export default function HomeScreen() {
                     width: isWide ? "33.33%" : "50%",
                     borderLeftWidth: index % (isWide ? 3 : 2) ? 1 : 0,
                     borderColor: "#e5ddcb",
-                    paddingHorizontal: 8,
+                    paddingHorizontal: isWide ? 22 : 8,
                     alignItems: "center",
                     gap: 8,
                   }}
@@ -333,12 +337,12 @@ export default function HomeScreen() {
             backgroundColor: cream,
             borderTopColor: "#abae78",
             borderTopWidth: 1,
-            paddingHorizontal: isWide ? 40 : 20,
+            paddingHorizontal: isWide ? 0 : 20,
             paddingVertical: isWide ? 40 : 28,
             alignItems: "center",
           }}
         >
-          <View style={{ width: "100%", maxWidth: 1080, gap: 20 }}>
+          <View style={{ width: "100%", maxWidth: inner, gap: 20 }}>
             <View className="flex-row items-center justify-between gap-2">
               <View className="flex-row items-center gap-2">
                 <Text
@@ -372,7 +376,8 @@ export default function HomeScreen() {
                 const persisted = progressByDoc[doc.id];
                 const pct = Math.round(Math.max(0, Math.min(1, persisted?.ratio ?? doc.progress ?? 0)) * 100);
                 const cached = offlineDocIds.includes(doc.id);
-                const coverW = Math.floor((inner - shelfGap * (shelfColumns - 1)) / shelfColumns);
+                const cardWidth = Math.floor((inner - shelfGap * (shelfColumns - 1)) / shelfColumns);
+                const coverW = horizontalBooks ? Math.min(158, Math.floor(cardWidth * .39)) : Math.min(cardWidth, 248);
                 const coverH = Math.round(coverW * 1.32);
 
                 return (
@@ -381,7 +386,7 @@ export default function HomeScreen() {
                     onPress={() => openDocument(doc, "read")}
                     accessibilityRole="link"
                     accessibilityLabel={`Open ${doc.title}`}
-                    style={{ width: coverW, gap: 8 }}
+                    style={{ width: cardWidth, gap: horizontalBooks ? 16 : 8, flexDirection: horizontalBooks ? "row" : "column", alignItems: horizontalBooks ? "center" : "flex-start" }}
                   >
                     <DynamicBookCover
                       doc={doc}
@@ -391,14 +396,14 @@ export default function HomeScreen() {
                       isBookmarked={cached}
                       onBookmarkPress={() => void toggleOfflinePack(doc)}
                     />
-                    <View style={{ gap: 2 }}>
+                    <View style={{ gap: 6, ...(horizontalBooks ? { flex: 1, minWidth: 0 } : { width: coverW }) }}>
                       <Text
-                        numberOfLines={1}
-                        style={{ fontFamily: serifFont, fontSize: 14.5, fontWeight: "700", color: colors.espresso }}
+                        numberOfLines={horizontalBooks ? 4 : 3}
+                        style={{ fontFamily: serifFont, fontSize: horizontalBooks ? 20 : 16, lineHeight: horizontalBooks ? 25 : 21, fontWeight: "700", color: colors.espresso }}
                       >
                         {doc.title}
                       </Text>
-                      <Text numberOfLines={1} style={{ fontFamily: sansFont, fontSize: 11.5, color: colors.mutedInk }}>
+                      <Text numberOfLines={2} style={{ fontFamily: sansFont, fontSize: 13, lineHeight: 18, color: colors.mutedInk }}>
                         {doc.author}
                       </Text>
                       <View className="flex-row items-center gap-2" style={{ marginTop: 3 }}>
@@ -446,14 +451,14 @@ export default function HomeScreen() {
             gap: 16,
           }}
         >
-          <Text style={{ fontFamily: serifFont, fontWeight: "700", fontSize: 30, color: colors.espresso }}>
+          <Text style={{ fontFamily: serifFont, fontWeight: "700", fontSize: isWide ? 28 : 23, color: colors.espresso }}>
             Short Stories ❧
           </Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 16 }}>
             {storyDocuments.slice(0,2).map((doc, i) => hidden.includes(doc.id) ? null : (
               <Pressable accessibilityRole="button" key={doc.id} onPress={() => openDocument(doc)} style={{ gap: 6 }}>
-                <View style={{ borderRadius: 18, overflow: "hidden" }}>
-                  <Art sheet="stories" rect={storyArt[i]!} width={isWide ? Math.min(360,(inner - 16) / 2) : Math.min(290, inner * 0.76)} />
+                <View style={{ borderRadius: 18, overflow: "hidden", height: isWide ? Math.min(320,inner*.23) : undefined, justifyContent: "center" }}>
+                  <Art sheet="stories" rect={storyArt[i]!} width={isWide ? (inner - 16) / 2 : Math.min(290, inner * 0.76)} />
                 </View>
                 <Text style={{ color: colors.forest, fontFamily: sansFont }}>1 min read</Text>
                 <Text style={{ fontFamily: serifFont, fontSize: 20, fontWeight: "700", color: colors.espresso }}>
@@ -508,13 +513,13 @@ export default function HomeScreen() {
           <View
             style={{
               backgroundColor: colors.forest,
-              paddingHorizontal: 40,
+              paddingHorizontal: 0,
               paddingVertical: 22,
               alignItems: "center",
             }}
           >
-            <View className="flex-row items-center justify-between" style={{ width: "100%", maxWidth: 1080 }}>
-              <View style={{ gap: 2 }}>
+            <View className="flex-row items-center justify-between" style={{ width: "100%", maxWidth: inner }}>
+              <View style={{gap:2}}>
                 <AksharaBrand size="sm" light />
                 <Text style={{ fontFamily: sansFont, fontSize: 11.5, color: "#DCE9DC" }}>
                   Where every page feels like home.

@@ -35,8 +35,8 @@ function parseMarkdownTable(md: string): string[][] {
     .map((line) =>
       line
         .slice(1, -1)
-        .split("|")
-        .map((cell) => cell.trim()),
+        .split(/(?<!\\)\|/)
+        .map((cell) => cell.replace(/\\\|/g, "|").trim()),
     );
 }
 
@@ -52,6 +52,8 @@ export function MediaTableGrid({
   onPress?: () => void;
 }) {
   const rows = parseMarkdownTable(markdown);
+  const [viewport, setViewport] = useState(0);
+  const [tableWidth, setTableWidth] = useState(0);
   const border = isNight ? "#3A3832" : "#D6CCBA";
   const headerBg = isNight ? "#2B2924" : colors.cardBg;
   const ink = isNight ? "#F2EFE9" : colors.ink;
@@ -110,7 +112,14 @@ export function MediaTableGrid({
   );
 
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }}>
+    <View style={{gap: 6}}>
+      {viewport > 0 && tableWidth > viewport + 1 && (
+        <Text style={{color: ink, fontSize: 12}}>↔ Scroll sideways for more columns</Text>
+      )}
+      <ScrollView horizontal showsHorizontalScrollIndicator
+        onLayout={e => setViewport(e.nativeEvent.layout.width)}
+        onContentSizeChange={w => setTableWidth(w)}
+        contentContainerStyle={{ flexGrow: 1 }}>
       {onPress ? (
         <Pressable onPress={onPress} style={{ flex: 1 }}>
           {grid}
@@ -118,7 +127,8 @@ export function MediaTableGrid({
       ) : (
         grid
       )}
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 

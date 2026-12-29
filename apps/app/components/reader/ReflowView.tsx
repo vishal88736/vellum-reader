@@ -31,7 +31,9 @@ import {
 import { OriginalPagePeek } from "@/components/reader/OriginalPagePeek";
 import { SimulationCard } from "@/components/reader/SimulationCard";
 import { TranslatePopover, type SelectionTarget } from "@/components/reader/TranslatePopover";
-import { askAkshuQuestion } from "@/lib/api";
+import { useAksharaAudio } from "@akshara/audio";
+import { mediaUrl } from "@/lib/account";
+import { absoluteApiUrl, askAkshuQuestion, searchDocument, isSampleDocument } from "@/lib/api";
 import { getTranslateLanguage } from "@/lib/languages";
 import { LINE_HEIGHT_MULTIPLIERS, useAksharaStore, type ReaderColumnWidth } from "@/lib/store";
 
@@ -59,6 +61,8 @@ const COLUMN_MAX_WIDTH: Record<ReaderColumnWidth, number> = {
 interface ReflowViewProps {
   documentId: string;
   documentTitle: string;
+  onOpenSource?: (blockId: string) => void;
+  paper?: boolean;
   totalChapters?: number;
   sourceLanguage: string;
   author?: string;
@@ -114,6 +118,8 @@ export function ReflowView({
   documentId,
   documentTitle,
   sourceLanguage,
+  onOpenSource,
+  paper = false,
   totalChapters = 1,
   author,
   blocks,
@@ -162,6 +168,18 @@ export function ReflowView({
   const [askError,setAskError]=useState(false);
   const [askDraft, setAskDraft] = useState("");
   const [askLoading, setAskLoading] = useState(false);
+  const answerAudio = useAksharaAudio();
+  const [expandedSource,setExpandedSource] = useState("");
+  const audioVersion = useRef(0);
+  const loadedAnswer = useRef("");
+  const [answerAudioError, setAnswerAudioError] = useState(false);
+  useEffect(() => {
+    answerAudio.pause();
+    setExpandedSource("");
+    setAnswerAudioError(false);
+    loadedAnswer.current = "";
+    return () => { audioVersion.current++; };
+  }, [askBlockId, askLoading, answerAudio.pause]);
   const [askResult, setAskResult] = useState<AskAkshuResponse | null>(null);
   const [drawerTab, setDrawerTab] = useState<"peek" | "translate">("peek");
   const [milestone, setMilestone] = useState<MilestoneData | null>(null);
@@ -197,11 +215,43 @@ export function ReflowView({
   const lineMult = LINE_HEIGHT_MULTIPLIERS[typography.lineHeightMode];
   const columnMaxWidth = COLUMN_MAX_WIDTH[typography.columnWidth ?? "balanced"];
 
+  const query = searchQuery.trim();
+  const [searchOffset, setSearchOffset] = useState(0);
+  const [results, setResults] = useState<ContentBlock[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const globalSearch = searchOpen && query && totalChapters > 1 && !isSampleDocument(documentId);
+  useEffect(() => {
+    if (!globalSearch) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setSearching(true);
+    setSearchFailed(false);
+    if (!searchOffset) setResults([]);
+    const timer = setTimeout(() => {
+      void searchDocument(documentId, query, searchOffset, signal).then(items => {
+        if (signal.aborted) return;
+        setResults(prev => searchOffset ? [...prev, ...items] : items);
+        setHasMore(items.length === 50);
+      }).catch(() => {
+        if (!signal.aborted) setSearchFailed(true);
+      }).finally(() => {
+        if (!signal.aborted) setSearching(false);
+      });
+    }, 250);
+    return () => {clearTimeout(timer); controller.abort();};
+  }, [documentId, globalSearch, query, searchOffset]);
+  useEffect(() => { if (!searchOpen) setSearchOffset(0); }, [searchOpen]);
+
   const searchMatches = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return blocks.slice(0, 12);
-    return blocks.filter((b) => b.text.toLowerCase().includes(q));
-  }, [blocks, searchQuery]);
+    if (!query) return blocks.slice(0, 12);
+    const local = blocks.filter(b => b.text.toLowerCase().includes(query.toLowerCase()));
+    if (!globalSearch || searchFailed) return local;
+    // Keep matches in the displayed translation as well as original-language hits.
+    const ids = new Set(results.map(b => b.block_id));
+    return [...results, ...local.filter(b => !ids.has(b.block_id))];
+  }, [blocks, query, results, globalSearch, searchFailed]);
 
   // Auto-select first block if none active
   useEffect(() => {
@@ -225,11 +275,12 @@ export function ReflowView({
 
   // Scroll to active block only on external jumps (Search / Peek / citation jump), never on inline taps or mode restore.
   useEffect(() => {
-    if (!activeBlockId) return;
+    if (!activeBlockId || activeBlockId === citedHighlightId && !didJumpToCitedRef.current) return;
     if (skipAutoScrollRef.current) {
       skipAutoScrollRef.current = false;
       return;
     }
+    if (!preferActiveBlockOnMount && activeBlockId === blocks[0]?.block_id) return;
     const y = blockOffsets.current[activeBlockId];
     if (typeof y === "number" && scrollRef.current) {
       scrollRef.current.scrollTo({ y: Math.max(0, y - 36), animated: true });
@@ -574,9 +625,42 @@ export function ReflowView({
       </View>
       {askError && <Text style={{ color: colors.terracotta }}>Couldn’t reach Akshu. Try again.</Text>}
       {askResult && (
-        <Text style={{ fontFamily: bodyFont, fontSize: 13.5, lineHeight: 20, color: ink }}>
-          {askResult.answer_text}
-        </Text>
+        <View style={{gap:10}}>
+          <Text selectable style={{ fontFamily: bodyFont, fontSize: 16, lineHeight: 24, color: ink }}>{askResult.answer_text}</Text>
+          {!!askResult.audio_url && <Pressable accessibilityRole="button" onPress={async () => {
+            if (answerAudio.isPlaying) return answerAudio.pause();
+            if (loadedAnswer.current === askResult.audio_url) return answerAudio.play();
+            const request = ++audioVersion.current;
+            setAnswerAudioError(false);
+            try {
+              const url = await mediaUrl(absoluteApiUrl(askResult.audio_url));
+              if (request !== audioVersion.current) return;
+              loadedAnswer.current = askResult.audio_url;
+              answerAudio.loadTrack({url, title:"Ask Akshu", artist:"Akshara", durationMs:askResult.duration_ms}, true);
+            } catch {
+              if (request === audioVersion.current) setAnswerAudioError(true);
+            }
+          }}>
+            <Text style={{color:ink,fontWeight:"700"}}>{answerAudio.isPlaying ? "Pause" :
+              loadedAnswer.current && answerAudio.positionMs > 0 && answerAudio.positionMs < answerAudio.durationMs
+                ? "Resume answer" : "▶ Listen to answer"}</Text>
+          </Pressable>}
+          {answerAudioError && <Text accessibilityRole="alert" style={{color:ink}}>Audio unavailable. Try again.</Text>}
+          {askResult.sources?.map((s,i) => (
+            <View key={s.block_id} style={{padding:10,borderWidth:1,borderColor:border,borderRadius:10,gap:8}}>
+              <Pressable accessibilityRole="button" accessibilityState={{expanded:expandedSource===s.block_id}}
+                onPress={()=>setExpandedSource(expandedSource===s.block_id?"":s.block_id)}>
+                <Text style={{color:ink}}>Source {i+1} · Page {s.page_number} {expandedSource===s.block_id?"−":"+"}</Text>
+              </Pressable>
+              {expandedSource===s.block_id && <>
+                <Text selectable style={{color:ink,lineHeight:21}}>{s.text}</Text>
+                {onOpenSource && <Pressable accessibilityRole="button" onPress={()=>onOpenSource(s.block_id)}>
+                  <Text style={{color:ink,fontWeight:"700"}}>Open cited passage →</Text>
+                </Pressable>}
+              </>}
+            </View>
+          ))}
+        </View>
       )}
     </View>
   );
@@ -600,6 +684,10 @@ export function ReflowView({
       >
         <View style={{ width: "100%", maxWidth: isWide ? columnMaxWidth : "100%", gap: 20 }}>
           {/* Storybook Forest botanical vignette + centered editorial chapter title */}
+          {paper ? (blocks[0]?.chapter_index===0 && <View style={{gap:8}}>
+            <Text style={{fontFamily:bodyFont,fontSize:isWide?28:21,lineHeight:isWide?35:27,fontWeight:"700",color:ink}}>{documentTitle}</Text>
+            <Text style={{fontFamily:sansFont,fontSize:14,lineHeight:20,color:muted}}>{author}</Text>
+          </View>) : (
           <View style={{ alignItems: "center", gap: 6, paddingBottom: 18, borderBottomWidth: 1, borderBottomColor: border }}>
             {!isNight && (
               <Image
@@ -638,7 +726,7 @@ export function ReflowView({
                 <FallbackChip isNight={isNight} />
               </View>
             )}
-          </View>
+          </View>)}
           {blocks.map((blk, idx) => {
             const isActive = activeBlock?.block_id === blk.block_id;
             const showSelectionBar = selectionBarBlockId === blk.block_id;
@@ -676,7 +764,12 @@ export function ReflowView({
                     lastScrollY.current = targetY;
                     onChromeVisibilityChange?.(true);
                     setTimeout(() => {
-                      scrollRef.current?.scrollTo({ y: targetY, animated: false });
+                      if (!scrollRef.current) return;
+                      if (Platform.OS === "web") {
+                        document.getElementById(blk.block_id)?.scrollIntoView({block:"center", behavior:"instant"});
+                      } else {
+                        scrollRef.current.scrollTo({ y: targetY, animated: false });
+                      }
                     }, 40);
                     onConsumeScrollRestore?.();
                   }
@@ -834,8 +927,8 @@ export function ReflowView({
                   <Pressable onPress={() => openSelectionBar(blk, idx)}>
                     {renderPassageText(blk, {
                       fontFamily: bodyFont,
-                      fontSize: Math.round(typography.fontSize * 1.45),
-                      lineHeight: Math.round(typography.fontSize * 1.45 * 1.32),
+                      fontSize: Math.round(typography.fontSize * (paper ? 1.18 : 1.45)),
+                      lineHeight: Math.round(typography.fontSize * (paper ? 1.18 : 1.45) * 1.32),
                       fontWeight: "700",
                       color: ink,
                     })}
@@ -920,27 +1013,21 @@ export function ReflowView({
                         </Text>
                       </View>
                     </View>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, justifyContent: "center" }}>
-                      <Pressable
-                        onPress={() => {
-                          handleSelectBlock(blk, idx, true);
-                          setLightboxBlock(blk);
-                        }}
-                        style={{ paddingVertical: 4, paddingHorizontal: 6 }}
-                      >
-                        <Text
-                          style={{
-                            fontFamily: monoFont,
-                            fontSize: Math.max(15, typography.fontSize),
-                            fontWeight: "700",
-                            color: ink,
-                            textAlign: "center",
-                          }}
-                        >
-                          {blk.text}
-                        </Text>
-                      </Pressable>
-                    </ScrollView>
+                    <Text
+                      selectable
+                      style={{
+                        fontFamily: monoFont,
+                        fontSize: Math.max(15, typography.fontSize),
+                        lineHeight: Math.max(22, Math.round(typography.fontSize * 1.5)),
+                        fontWeight: "700",
+                        color: ink,
+                        textAlign: "center",
+                        maxWidth: "100%",
+                        ...(Platform.OS === "web" ? {overflowWrap: "anywhere" as const} : {}),
+                      }}
+                    >
+                      {blk.text}
+                    </Text>
                     <View className="flex-row flex-wrap items-center justify-center gap-2">
                       <Pressable
                         onPress={(e) => {
@@ -1540,7 +1627,8 @@ export function ReflowView({
               <SearchIcon size={16} color={muted} />
               <TextInput
                 value={searchQuery}
-                onChangeText={setSearchQuery}
+                maxLength={256}
+                onChangeText={q => {setSearchQuery(q); setSearchOffset(0);}}
                 placeholder="Search in this document…"
                 placeholderTextColor={muted}
                 autoFocus
@@ -1562,7 +1650,9 @@ export function ReflowView({
               </Pressable>
             </View>
             <ScrollView contentContainerStyle={{ gap: 8 }}>
-              {searchMatches.length === 0 ? (
+              {globalSearch && searchFailed && <Text style={{color: muted}}>Document search unavailable. Showing matches in this section.</Text>}
+              {globalSearch && searching && <Text style={{color: muted}}>Searching…</Text>}
+              {globalSearch && searching && !searchMatches.length ? null : searchMatches.length === 0 ? (
                 <View style={{alignItems:"center",gap:12}}>
                   <Spot name="search" width={130}/>
                   <Text style={{fontFamily:bodyFont,fontSize:20,fontWeight:"700",color:ink}}>No results</Text>
@@ -1575,8 +1665,9 @@ export function ReflowView({
                   <Pressable
                     key={blk.block_id}
                     onPress={() => {
-                      setActiveBlockId(blk.block_id);
                       onSearchOpenChange?.(false);
+                      if (onOpenSource) onOpenSource(blk.block_id);
+                      else setActiveBlockId(blk.block_id);
                     }}
                     style={{
                       backgroundColor: cardBg,
@@ -1588,13 +1679,18 @@ export function ReflowView({
                     }}
                   >
                     <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: isNight ? colors.gold : colors.teal }}>
-                      Chapter {blk.chapter_index+1} · Page {blk.page_number}
+                      {paper ? "Section" : "Chapter"} {blk.chapter_index+1} · Page {blk.page_number}
                     </Text>
                     <Text numberOfLines={2} style={{ fontFamily: bodyFont, fontSize: 13.5, color: ink }}>
                       {searchQuery.trim()?searchExcerpt(blk.text,searchQuery.trim()):blk.text}
                     </Text>
                   </Pressable>
                 ))
+              )}
+              {globalSearch && !searching && !searchFailed && hasMore && (
+                <Pressable accessibilityRole="button" onPress={() => setSearchOffset(results.length)}>
+                  <Text style={{color:ink,padding:12}}>Load more results</Text>
+                </Pressable>
               )}
             </ScrollView>
           </Pressable>

@@ -1098,6 +1098,8 @@ class VoicePipelineService:
                     for c in payload.cited_block_ids
                     if str(c).strip().strip("[]`'\"") in valid_ids
                 ]
+                from services.evidence import grounded_citations
+                cited = grounded_citations(payload.answer_text, cited, evidence)
                 if payload.answer_text.strip() and cited:
                     return (payload.answer_text.strip(), cited, False)
                 if self._is_live:
@@ -1181,6 +1183,12 @@ class VoicePipelineService:
             blocks=blocks,
             top_k=4,
         )
+        from services.research import overview
+        if overview(blocks):
+            terms = _tokenize(search)
+            best = sorted((b for b in blocks if b.chapter_index == 0 and b.type == "paragraph"),
+                          key=lambda b: len(terms & _tokenize(b.text)), reverse=True)
+            retrieved = [b for b in retrieved if b.type != "heading"] + [b for b in best[:3] if b not in retrieved]
         answer_text, cited_ids, llm_fallback = self._synthesize_grounded_answer(
             document_title=document_title,
             question=question,
@@ -1191,6 +1199,9 @@ class VoicePipelineService:
 
         doc_valid_ids = {b.block_id for b in blocks}
         cited_ids = [cid for cid in cited_ids if cid in doc_valid_ids]
+        from schemas.voice import AnswerSource
+        sources = [AnswerSource(block_id=b.block_id,page_number=b.page_number,text=b.text[:1200])
+                   for b in blocks if b.block_id in cited_ids]
 
         try:
             wav_bytes = self._tts.synthesize(
@@ -1202,7 +1213,7 @@ class VoicePipelineService:
         except RuntimeError:
             return AskAkshuResponse(
                 document_id=document_id, active_block_id=active_block_id, question=question,
-                answer_text=answer_text, cited_block_ids=cited_ids, audio_url="", duration_ms=0,
+                answer_text=answer_text, cited_block_ids=cited_ids, sources=sources, audio_url="", duration_ms=0,
                 provider=self._tts.provider_name, fallback_used=True,
             )
         pcm, sr = _extract_pcm16_from_wav(wav_bytes)
@@ -1220,7 +1231,7 @@ class VoicePipelineService:
             active_block_id=active_block_id,
             question=question,
             answer_text=answer_text,
-            cited_block_ids=cited_ids,
+            cited_block_ids=cited_ids, sources=sources,
             audio_url=f"/v1/documents/{document_id}/audio/{filename}",
             duration_ms=duration_ms,
             provider=self._tts.provider_name,
@@ -1240,7 +1251,7 @@ class VoicePipelineService:
                 f"[{b.block_id}]: {b.text[:500]}" for b in surrounding_context[:4]
             )
             prompt = (
-                "Explain the mathematical formula below using ONLY the surrounding context paragraphs. "
+                "Explain the exact mathematical expression below. Respect denominators and positive-part subscripts. Identify each operation and when terms are zero. Do not infer uses or caps from unrelated nearby text. Use context for symbol definitions only. "
                 "Return strict JSON with keys `summary` (1-2 clear sentences) and `symbols` "
                 "(list of objects with `symbol`, `meaning`, `source`='llm').\n"
                 f"EQUATION:\n{equation}\n\nSURROUNDING CONTEXT:\n{ctx or '(none)'}"

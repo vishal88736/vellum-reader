@@ -622,6 +622,8 @@ class DocumentIngestionPipeline:
             author = (meta.get("author") or "").strip() or None
             total_pages = len(doc)
 
+            from services import research
+            article = research.is_article(doc)
             needs_vision = []
             for page_idx, page in enumerate(doc):
                 text = page.get_text()
@@ -644,12 +646,19 @@ class DocumentIngestionPipeline:
                 page_blocks: list[RawLayoutBlock] = []
                 table_bboxes: list[BBox] = []
 
+                diagrams = research.vector_figures(page, self.figures_dir(document_id), document_id) if article else []
+                for rect, caption, url in diagrams:
+                    page_blocks.append(RawLayoutBlock(page_number, 0, "figure", caption,
+                        _normalize_bbox(*rect, pw, ph), figure_url=url))
                 # 1. Extract tables first via PyMuPDF layout table detector.
                 try:
                     found = page.find_tables()
                     for table in found.tables:
                         tb = _normalize_bbox(table.bbox[0], table.bbox[1], table.bbox[2], table.bbox[3], pw, ph)
-                        md = _matrix_to_markdown_table(table.extract())
+                        if any(rect.contains(pymupdf.Rect(table.bbox)) for rect, _, _ in diagrams):
+                            continue
+                        rows = table.extract()
+                        md = _matrix_to_markdown_table(list(research.expand_rows(rows)) if article else rows)
                         if md:
                             table_bboxes.append(tb)
                             page_blocks.append(
@@ -676,6 +685,13 @@ class DocumentIngestionPipeline:
                     bx0, by0, bx1, by1 = blk.get("bbox", (0, 0, pw, ph))
                     bbox = _normalize_bbox(bx0, by0, bx1, by1, pw, ph)
 
+                    first_line = "".join(s["text"] for s in blk["lines"][0]["spans"]).strip() if diagrams and blk.get("lines") else ""
+                    if any(
+                        rect.contains(pymupdf.Point((bx0+bx1)/2, (by0+by1)/2))
+                        or (first_line and caption.startswith(first_line))
+                        for rect, caption, _ in diagrams
+                    ):
+                        continue
                     if btype == 1:
                         bw = bbox[2] - bbox[0]
                         bh = bbox[3] - bbox[1]
@@ -761,7 +777,7 @@ class DocumentIngestionPipeline:
                     )
 
                 # 3. Scanned PDF page fallback via pluggable multilingual OCR adapter.
-                if (raw_text_chars < 20 and not table_bboxes) or page_idx in needs_vision:
+                if (raw_text_chars < 20 and not table_bboxes and not diagrams) or page_idx in needs_vision:
                     pix = page.get_pixmap(dpi=150, alpha=False)
                     ocr_blocks = self._ocr.extract_blocks(
                         pix.tobytes("png"),
@@ -818,6 +834,10 @@ class DocumentIngestionPipeline:
                 blk.chapter_index = current_chapter
                 ordered_blocks.append(blk)
 
+        if article and not vision:
+            structured = research.structure(pages_cleaned, title, author, clean_and_reflow_text, _looks_like_equation)
+            if structured:
+                title, author, ordered_blocks = structured
         # Bound long unsectioned scans so one Play or Translate action does not
         # synthesize a whole textbook. Keep every page together.
         if vision and current_chapter == 0 and total_pages > 8:

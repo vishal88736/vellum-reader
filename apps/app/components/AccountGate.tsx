@@ -31,7 +31,7 @@ export function AccountBar() {
       style={{
         flexDirection: "row",
         width: "100%",
-        maxWidth: 1180,
+        maxWidth: 1680,
         alignSelf: "center",
         paddingHorizontal: 20,
         paddingVertical: 8,

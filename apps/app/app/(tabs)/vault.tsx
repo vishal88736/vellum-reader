@@ -90,7 +90,6 @@ export default function VaultTabScreen() {
   const vaultItems = useAksharaStore((s) => s.vaultItems);
   const reviewVaultCard = useAksharaStore((s) => s.reviewVaultCard);
   const removeFromVault = useAksharaStore((s) => s.removeFromVault);
-  const setActiveBlockId = useAksharaStore((s) => s.setActiveBlockId);
   const streakDays = useAksharaStore((s) => s.streakDays);
   const incrementStreak = useAksharaStore((s) => s.incrementStreak);
   const setOfflineDocIds = useAksharaStore((s) => s.setOfflineDocIds);
@@ -474,8 +473,7 @@ export default function VaultTabScreen() {
 
                     <Pressable
                       onPress={() => {
-                        setActiveBlockId(item.blockId);
-                        router.push(`/doc/${item.documentId}?mode=read`);
+                        router.push(`/doc/${item.documentId}?mode=read&source=${encodeURIComponent(item.blockId)}`);
                       }}
                       style={{ alignSelf: "flex-start" }}
                     >

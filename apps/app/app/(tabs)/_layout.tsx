@@ -73,7 +73,7 @@ export default function TabsLayout() {
           style={{
             alignSelf: "center",
             width: "94%",
-            maxWidth: 1200,
+            maxWidth: 1680,
             paddingHorizontal: 12,
             height: Math.max(60, 100 * scale),
             flexDirection: "row",

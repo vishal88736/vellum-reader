@@ -47,6 +47,8 @@ class ComicPanel(StrictComicModel):
     dialogue: list[ComicDialogueLine] = Field(default_factory=list)
     is_twist_or_key_insight: bool = False
     image_url: str = Field(min_length=1)
+    diagram_steps: list[str] = Field(default_factory=list, max_length=5)
+    figure_page: int | None = None
     aspect_ratio: float | None = Field(default=None, gt=0)
 
 

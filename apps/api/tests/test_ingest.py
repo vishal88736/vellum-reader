@@ -379,6 +379,21 @@ def test_rest_endpoints_end_to_end_pdf_epub_and_page_peek(tmp_path: Path) -> Non
     assert ch1_resp.status_code == 200
     ch1_page = BlocksPageResponse.model_validate(ch1_resp.json())
     assert len(ch1_page.items) == 3
+    source = ch1_page.items[-1]
+    response = client.get(f"/v1/documents/{epub_id}/blocks/{source.block_id}")
+    assert response.status_code == 200
+    assert ContentBlock.model_validate(response.json()) == source
+    assert client.get(f"/v1/documents/missing/blocks/{source.block_id}").status_code == 404
+    assert client.get(f"/v1/documents/{epub_id}/blocks/ch99_p999").status_code == 404
+
+    search = f"/v1/documents/{epub_id}/search"
+    hits = client.post(search, json={"query": source.text.upper()})
+    assert hits.status_code == 200
+    assert source.block_id in [b["block_id"] for b in hits.json()]
+    assert client.post(search, json={"query": "%_"}).json() == []
+    assert client.post(search + "?offset=500", json={"query": source.text}).json() == []
+    assert client.post(search, json={"query": "x"*257}).status_code == 422
+    assert client.post("/v1/documents/missing/search", json={"query": "x"}).status_code == 404
 
     # Library list includes both docs
     list_resp = client.get("/v1/documents")

@@ -932,12 +932,19 @@ class ComicGenerationPipeline:
         max_panels: int | None = None,
         on_progress: ComicProgressCallback | None = None,
         source_language: str | None = None,
+        paper_figures: list[ContentBlock] | None = None,
     ) -> ComicChapter:
         def report(status: ComicGenerationStatus, rendered: int, total: int, pct: int) -> None:
             if on_progress is not None:
                 on_progress(status, rendered, total, pct)
 
         report("planning_script", 0, 0, 8)
+        if paper_figures is not None and isinstance(self._planner, ProviderComicScriptPlanner) and self._is_live:
+            from services.diagrams import explain
+            result = _run_async(explain(self._planner._llm, document_id, chapter_index, blocks,
+                                        paper_figures, style, target_language, max_panels))
+            report("ready", len(result.panels), len(result.panels), 100)
+            return result
         pdf = self.storage_dir / "documents" / document_id / "source.pdf"
         restore_fn = getattr(self._artifacts, "restore", None)
         if callable(restore_fn) and self._doc_ai and not pdf.is_file():

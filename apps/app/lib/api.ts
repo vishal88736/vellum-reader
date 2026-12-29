@@ -459,6 +459,7 @@ export async function decodeFormulaBlock(
     `${API_BASE_URL}/v1/documents/${documentId}/blocks/${blockId}/decode`,
     { method: "POST" },
   );
+  if (resp.status === 422) throw new Error("Incomplete formula");
   if (!resp.ok) throw new Error(`Formula decode failed (HTTP ${resp.status})`);
   return BlockDecodeResponseSchema.parse(await resp.json());
 }
@@ -676,4 +677,33 @@ export async function askAkshuQuestion(params: {
     duration_ms: 3400,
     provider: "offline-sample",
   };
+}
+
+export async function fetchOutline(documentId: string): Promise<{research:boolean;labels:Record<number,string>}> {
+  const response = await apiFetch(API_BASE_URL + "/v1/documents/" + encodeURIComponent(documentId) + "/outline");
+  if (!response.ok) throw new Error("Outline unavailable");
+  return response.json();
+}
+
+// Block IDs encode one-based sections while the API uses zero-based indexes.
+export function sourceChapter(blockId: string) {
+  const match = /^ch(\d{2,})_p\d{3,}$/.exec(blockId);
+  return match && Number(match[1]) > 0 ? Number(match[1]) - 1 : undefined;
+}
+
+export async function fetchSourceBlock(documentId: string, blockId: string, signal: AbortSignal) {
+  const resp = await apiFetch(
+    `${API_BASE_URL}/v1/documents/${encodeURIComponent(documentId)}/blocks/${encodeURIComponent(blockId)}`,
+    { signal },
+  );
+  if (!resp.ok) throw new Error("Could not load the source passage.");
+  return ContentBlockSchema.parse(await resp.json());
+}
+
+export async function searchDocument(documentId: string, query: string, offset: number, signal: AbortSignal) {
+  const response = await apiFetch(`${API_BASE_URL}/v1/documents/${encodeURIComponent(documentId)}/search?offset=${offset}`, {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({query}), signal,
+  });
+  if (!response.ok) throw new Error("Search unavailable");
+  return ContentBlockSchema.array().parse(await response.json());
 }

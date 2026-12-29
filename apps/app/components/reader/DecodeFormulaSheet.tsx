@@ -87,7 +87,14 @@ export function DecodeFormulaSheet({
         onFallbackChange?.(used);
         setLoading(false);
       })
-      .catch(() => {
+      .catch((err) => {
+        if (!alive) return;
+        if (err instanceof Error && err.message === "Incomplete formula") {
+          setSummary("This formula appears incomplete. Check the original PDF page.");
+          setSymbols([]);
+          setLoading(false);
+          return;
+        }
         localFallback(true);
       });
 

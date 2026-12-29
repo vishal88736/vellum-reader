@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Body, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
@@ -17,6 +17,7 @@ from providers.sarvam import TRANSLATE_BCP47, resolve_bcp47
 from schemas.document import (
     EDITORIAL_COVER_COLORS,
     BlocksPageResponse,
+    ContentBlock,
     DecodeFormulaResponse,
     DocumentListResponse,
     DocumentRecord,
@@ -233,6 +234,57 @@ async def get_document_status(request: Request, document_id: str) -> DocumentSta
     if doc_status is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
     return doc_status
+
+
+@router.get("/{document_id}/outline")
+async def document_outline(request: Request, document_id: str):
+    from services.research import overview
+    store = _get_store(request)
+    store.ensure_sample(document_id)
+    if store.get_document_summary(document_id) is None:
+        raise HTTPException(404, "Document not found.")
+    blocks = store.get_all_document_blocks(document_id)
+    labels = {}
+    for b in blocks:
+        labels.setdefault(b.chapter_index, b.text[:120] if b.type == "heading" else f"Chapter {b.chapter_index+1}")
+    return {"research": overview(blocks), "labels": labels}
+
+
+def _formula_context(store, document_id, target):
+    from services.evidence import incomplete_equation
+    if target.type == "equation" and incomplete_equation(target.text):
+        raise HTTPException(422, "This formula appears incomplete. Check the original page.")
+    blocks = [b for b in store.get_all_document_blocks(document_id) if b.chapter_index == target.chapter_index]
+    idx = next((i for i,b in enumerate(blocks) if b.block_id == target.block_id), None)
+    if idx is None:
+        return []
+    kinds = {"paragraph", "quote", "heading"}
+    return ([b for b in blocks[:idx] if b.type in kinds][-2:] +
+            [b for b in blocks[idx+1:] if b.type in kinds][:2])
+
+
+@router.post("/{document_id}/search", response_model=list[ContentBlock])
+def search_document(
+    request: Request,
+    document_id: str,
+    query: Annotated[str, Body(embed=True, min_length=1, max_length=256)],
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[ContentBlock]:
+    store = _get_store(request)
+    store.ensure_sample(document_id)
+    if store.get_document_summary(document_id) is None:
+        raise HTTPException(404, "Document not found.")
+    return store.search_blocks(document_id, query.strip(), offset, 50) if query.strip() else []
+
+
+@router.get("/{document_id}/blocks/{block_id}", response_model=ContentBlock)
+async def get_source_block(request: Request, document_id: str, block_id: str) -> ContentBlock:
+    store = _get_store(request)
+    store.ensure_sample(document_id)
+    block = store.get_block(document_id, block_id)
+    if block is None:
+        raise HTTPException(404, "Source passage not found.")
+    return block
 
 
 @router.get("/{document_id}/blocks", response_model=BlocksPageResponse)
@@ -544,13 +596,7 @@ async def decode_block_formula(
     if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Block not found.")
 
-    chapter_blocks, _ = store.get_blocks(document_id, chapter=target.chapter_index, offset=0, limit=200)
-    idx = next((i for i, b in enumerate(chapter_blocks) if b.block_id == block_id), None)
-    surrounding = []
-    if idx is not None:
-        before = [b for b in chapter_blocks[:idx] if b.type in {"paragraph", "quote", "heading"}][-2:]
-        after = [b for b in chapter_blocks[idx + 1 :] if b.type in {"paragraph", "quote", "heading"}][:2]
-        surrounding = before + after
+    surrounding = _formula_context(store, document_id, target)
 
     voice_pipeline: VoicePipelineService = request.state.services.voice_pipeline
     return voice_pipeline.decode_formula(
@@ -583,13 +629,7 @@ async def simulate_block_diagram(
     if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Block not found.")
 
-    chapter_blocks, _ = store.get_blocks(document_id, chapter=target.chapter_index, offset=0, limit=200)
-    idx = next((i for i, b in enumerate(chapter_blocks) if b.block_id == block_id), None)
-    surrounding_text = ""
-    if idx is not None:
-        before = [b.text for b in chapter_blocks[:idx] if b.type in {"paragraph", "quote", "heading"}][-2:]
-        after = [b.text for b in chapter_blocks[idx + 1 :] if b.type in {"paragraph", "quote", "heading"}][:2]
-        surrounding_text = " ".join(before + after)
+    surrounding_text = " ".join(b.text for b in _formula_context(store, document_id, target))
 
     sim_service: SimulationService = request.state.services.simulation_service
     return await sim_service.generate_simulation(

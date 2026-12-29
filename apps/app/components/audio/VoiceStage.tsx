@@ -43,6 +43,7 @@ import { FallbackChip } from "@/components/FallbackChip";
 import { ChevronDownIcon, CloseIcon, GlobeIcon, PauseIcon, PlayIcon, SearchIcon, SparkleIcon } from "@/components/Icons";
 import {
   absoluteApiUrl,
+  sourceChapter,
   askAkshuQuestion,
   generateChapterAudio,
   transcribeDocumentAudio,
@@ -59,6 +60,7 @@ import { useAksharaStore } from "@/lib/store";
 import { useIsOffline } from "@/services/offlineCache";
 
 interface VoiceStageProps {
+  paper?: boolean;
   initialMode?:AudioMode;
   documentId: string;
   documentTitle: string;
@@ -80,6 +82,7 @@ const serifFont = Platform.select({
 });
 
 export function VoiceStage({
+  paper = false,
   initialMode="verbatim",
   documentId,
   documentTitle,
@@ -181,8 +184,10 @@ export function VoiceStage({
           setTrackErrorKind("error");
           throw new Error("The audio track does not match your selection. Please retry.");
         }
+        const url = await mediaUrl(absoluteApiUrl(result.audio_url));
+        if (signal.aborted) return;
         audio.loadTrack({
-          url: await mediaUrl(absoluteApiUrl(result.audio_url)),
+          url,
           title: `${documentTitle} (${mode === "podcast" ? "Podcast" : "Verbatim"})`,
           artist: "Akshara",
           durationMs: result.duration_ms,
@@ -527,9 +532,9 @@ export function VoiceStage({
   return (
     <View style={{flex:1,alignSelf:"center",width:"100%",maxWidth:1320,flexDirection:"row",backgroundColor:pageBg}}>
     {split&&<ScrollView ref={passageRef} style={{flex:1}} contentContainerStyle={{alignItems:"center",padding:32,gap:14}}>
-      <Image source={STORYBOOK_ASSETS.chapterVignette} resizeMode="contain" style={{width:250,height:82}}/>
-      <Text style={{fontFamily:serifFont,fontStyle:"italic",fontSize:18,color:ink}}>Chapter {chapterIndex+1}</Text>
-      <Text style={{fontFamily:serifFont,fontWeight:"700",fontSize:32,textAlign:"center",color:ink}}>{documentTitle}</Text>
+      {!paper && <Image source={STORYBOOK_ASSETS.chapterVignette} resizeMode="contain" style={{width:250,height:82}}/>}
+      <Text style={{fontFamily:serifFont,fontStyle:"italic",fontSize:18,color:ink}}>{paper ? "Section" : "Chapter"} {chapterIndex+1}</Text>
+      <Text style={{fontFamily:serifFont,fontWeight:"700",fontSize:paper?23:32,textAlign:"center",color:ink}}>{documentTitle}</Text>
       {blocks.map(block=>{
         const selected=block.block_id===activeEntry?.block_id;
         const cue=track?.alignment.find(entry=>entry.block_id===block.block_id);
@@ -812,7 +817,7 @@ export function VoiceStage({
                     : audio.isOverlayActive
                       ? "AKSHU · GROUNDED ANSWER"
                       : mode === "podcast"
-                        ? `${activeEntry?.speaker?.toUpperCase() ?? "HOST"} · PAPER PODCAST`
+                        ? `${activeEntry?.speaker?.toUpperCase() ?? "HOST"} · ${paper ? "PAPER PODCAST" : "PODCAST"}`
                         : "VERBATIM NARRATION"}
             </Text>
             <Text
@@ -1073,17 +1078,17 @@ export function VoiceStage({
                       }}
                     >
                       <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: colors.surface }}>
-                        Cite: {bid}
+                        {qaAnswer.sources?.find(s => s.block_id === bid)?.page_number ? `Page ${qaAnswer.sources.find(s => s.block_id === bid)?.page_number}` : bid}
                       </Text>
                     </Pressable>
                   ))}
                   <Pressable
                     onPress={() => {
-                      const citedBlock = blocks.find((b) => b.block_id === qaAnswer.cited_block_ids[0]);
+                      const citedBlock = blocks.find((b) => b.block_id === qaAnswer.cited_block_ids[0]) ?? qaAnswer.sources?.find(s => s.block_id === qaAnswer.cited_block_ids[0]);
                       saveToVault({
                         documentId,
                         documentTitle,
-                        chapterIndex: citedBlock?.chapter_index ?? chapterIndex,
+                        chapterIndex: sourceChapter(citedBlock?.block_id ?? "") ?? chapterIndex,
                         pageNumber: citedBlock?.page_number ?? 1,
                         blockId: qaAnswer.cited_block_ids[0] ?? activeEntry?.block_id ?? "ch01_p001",
                         kind: "qa",
@@ -1165,7 +1170,7 @@ export function VoiceStage({
                       {entry.speaker.toUpperCase()}
                     </Text>
                     <Text style={{ fontFamily: sansFont, fontSize: 10, color: muted }}>
-                      {entry.block_id}
+                      {paper ? `Page ${blocks.find(b=>b.block_id===entry.block_id)?.page_number ?? "–"}` : entry.block_id}
                     </Text>
                   </View>
                   <Text style={{ fontFamily: sansFont, fontSize: 10, color: muted }}>

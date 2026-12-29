@@ -50,7 +50,11 @@ def _run_comic_job(
 
     try:
         doc = store.get_document_summary(document_id)
+        from services.research import overview
+        all_blocks = store.get_all_document_blocks(document_id)
+        figures = [b for b in (all_blocks if chapter_index == 0 else blocks) if b.type == "figure"]
         chapter = pipeline.generate_chapter(
+            paper_figures=figures if overview(all_blocks) else None,
             source_language=doc.detected_language if doc else None,
             document_id=document_id,
             document_title=document_title,

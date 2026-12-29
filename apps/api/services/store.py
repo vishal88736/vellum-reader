@@ -444,6 +444,20 @@ class DocumentStore:
             ).fetchall()
             return [self._row_to_block(row) for row in rows]
 
+    def search_blocks(self, document_id: str, query: str, offset: int, limit: int) -> list[ContentBlock]:
+        # Match literal text, including '%' in research results. SQLite lower() handles ASCII only.
+        with self._lock, self._connect() as conn:
+            conn.create_function("casefold", 1, str.casefold)
+            rows = conn.execute(
+                """
+                SELECT * FROM content_blocks
+                WHERE document_id = ? AND instr(casefold(text), ?) > 0
+                ORDER BY chapter_index, seq LIMIT ? OFFSET ?
+                """,
+                (document_id, query.casefold(), limit, offset),
+            ).fetchall()
+            return [self._row_to_block(row) for row in rows]
+
     def get_block(self, document_id: str, block_id: str) -> ContentBlock | None:
         with self._lock, self._connect() as conn:
             row = conn.execute(

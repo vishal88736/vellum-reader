@@ -23,6 +23,7 @@ import {
   absoluteApiUrl,
   buildSampleComicChapter,
   fetchComicJob,
+  fetchSourceBlock,
   isSampleDocument,
   translateBlockSelection,
   triggerComicGeneration,
@@ -33,6 +34,7 @@ import { useAksharaStore } from "@/lib/store";
 interface ComicViewProps {
   documentId: string;
   documentTitle: string;
+  paper?: boolean;
   chapterIndex?: number;
   blocks: ContentBlock[];
   onOpenBlockInReadMode: (blockId: string) => void;
@@ -203,9 +205,40 @@ function ProceduralPanelArt({
   );
 }
 
+function ResearchDiagram({panel,zoom=false}:{panel:ComicPanel;zoom?:boolean}) {
+  const palette = ["#215987","#90491E","#624282","#176653","#22465E"];
+  const comparison = panel.caption.match(/\bfrom (\d+(?:\.\d+)?) to (\d+(?:\.\d+)?)\b/i);
+  const values = comparison?.slice(1) ?? [];
+  const maximum = Math.max(0,...values.map(Number));
+  return <View style={{backgroundColor:"#F5FAF9",padding:zoom?8:18,paddingTop:zoom?8:44,paddingBottom:zoom?8:36,gap:10}}>
+    {(!zoom || !panel.figure_page) && <>
+      <Text style={{color:"#163C40",fontSize:19,fontWeight:"700",textAlign:"center"}}>{panel.scene_prompt}</Text>
+      <View>{panel.diagram_steps?.map((step,i)=><View key={i}>
+        {i>0 && <Text style={{fontSize:20,lineHeight:24,textAlign:"center",color:"#4A6866"}}>↓</Text>}
+        <View style={{backgroundColor:palette[i],padding:11,borderRadius:10}}>
+          <Text style={{fontSize:15,lineHeight:21,color:"white",fontWeight:"600",textAlign:"center"}}>{step}</Text>
+        </View>
+      </View>)}</View>
+    </>}
+    {!zoom && maximum>0 && panel.is_twist_or_key_insight && <View style={{gap:6}}>
+      {values.map((value,i)=><View key={i} style={{gap:5}}>
+        <Text style={{fontSize:13,fontWeight:"700",color:"#163C40"}}>{i===0?"From":"To"} {value}</Text>
+        <View style={{height:12,borderRadius:6,backgroundColor:"#E1ECE9"}}>
+          <View style={{height:12,borderRadius:6,width:`${100*Number(value)/maximum}%`,backgroundColor:i===0?"#A85726":"#176653"}}/>
+        </View>
+      </View>)}
+    </View>}
+    {!!panel.figure_page && <>
+      <Text style={{fontSize:12,fontWeight:"700",color:"#245856"}}>Original figure · Page {panel.figure_page}</Text>
+      <AccountImage path={absoluteApiUrl(panel.image_url)} style={{width:"100%",aspectRatio:panel.aspect_ratio??1.6}} resizeMode="contain" accessibilityLabel={panel.scene_prompt}/>
+    </>}
+  </View>;
+}
+
 export function ComicView({
   documentId,
   documentTitle,
+  paper = false,
   chapterIndex = 0,
   blocks,
   onOpenBlockInReadMode,
@@ -258,7 +291,7 @@ export function ComicView({
   const border = isNight ? "#3A3832" : colors.ink;
 
   const runGeneration = useCallback(
-    async (chosenStyle: ComicStyle, pending?: ComicJobResponse) => {
+    async (chosenStyle: ComicStyle, pending?: ComicJobResponse, language = bubbleLang) => {
       if ((generating && !pending) || blocks.length === 0) return;
       const version = ++generationVersion.current;
       setError(null);
@@ -271,7 +304,7 @@ export function ComicView({
           documentId,
           chapterIndex,
           style: chosenStyle,
-          targetLanguage: bubbleLang,
+          targetLanguage: language,
         });
         if (version !== generationVersion.current) return;
         setProgress({
@@ -319,7 +352,7 @@ export function ComicView({
         if (version !== generationVersion.current) return;
         if (isSampleDocument(documentId)) {
           const preview = buildSampleComicChapter({
-            documentId, documentTitle, chapterIndex, blocks, style: chosenStyle, targetLanguage: bubbleLang,
+            documentId, documentTitle, chapterIndex, blocks, style: chosenStyle, targetLanguage: language,
           });
           setComic({ ...preview, fallback_used: true });
         }
@@ -543,11 +576,27 @@ export function ComicView({
     panelDragRef.current = null;
   }, [zoomPanelIndex]);
 
-  const proofBlocks: ContentBlock[] = proofPanel
-    ? proofPanel.source_block_ids
-        .map((bid) => blocks.find((b) => b.block_id === bid))
-        .filter((b): b is ContentBlock => Boolean(b))
-    : [];
+  const [externalSources, setExternalSources] = useState<ContentBlock[]>([]);
+  const [sourceError, setSourceError] = useState(false);
+  const [sourceAttempt, setSourceAttempt] = useState(0);
+  useEffect(() => {
+    setExternalSources([]);
+    setSourceError(false);
+    const missing = proofPanel?.source_block_ids.filter(id => !blocks.some(b => b.block_id === id));
+    if (!missing?.length) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void Promise.allSettled(missing.map(id => fetchSourceBlock(documentId, id, signal))).then(results => {
+      if (signal.aborted) return;
+      setExternalSources(results.flatMap(r => r.status === "fulfilled" ? [r.value] : []));
+      setSourceError(results.some(r => r.status === "rejected"));
+    });
+    return () => controller.abort();
+  }, [documentId, blocks, proofPanel, sourceAttempt]);
+
+  const proofBlocks = (proofPanel?.source_block_ids ?? [])
+    .map(id => blocks.find(b => b.block_id === id) ?? externalSources.find(b => b.block_id === id))
+    .filter((b): b is ContentBlock => Boolean(b));
 
   const renderProofDrawerContent = (panel: ComicPanel) => (
     <View style={{ flex: 1, backgroundColor: isNight ? colors.nightSurface : colors.cardBg }}>
@@ -562,10 +611,10 @@ export function ComicView({
       >
         <View>
           <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: colors.terracotta, letterSpacing: 1 }}>
-            PANEL-TO-PROOF PROVENANCE
+            PANEL SOURCES
           </Text>
           <Text style={{ fontFamily: sansFont, fontSize: 14, fontWeight: "700", color: ink }}>
-            {panel.panel_id} · {proofBlocks.length} source block{proofBlocks.length === 1 ? "" : "s"}
+            {panel.source_block_ids.length} source passage{panel.source_block_ids.length === 1 ? "" : "s"}
           </Text>
         </View>
         <Pressable
@@ -597,6 +646,11 @@ export function ComicView({
             </Text>
           </View>
         ) : null}
+        {sourceError ? (
+          <Pressable accessibilityRole="button" onPress={() => setSourceAttempt(n => n + 1)}>
+            <Text style={{color: ink}}>Some sources could not load. Retry</Text>
+          </Pressable>
+        ) : proofBlocks.length < panel.source_block_ids.length && <Text style={{color: muted}}>Loading sources…</Text>}
         {proofBlocks.map((blk) => (
           <View
             key={blk.block_id}
@@ -640,7 +694,7 @@ export function ComicView({
             >
               <BookOpenIcon size={14} color={colors.terracotta} />
               <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.terracotta }}>
-                Open exact sentence in Read mode →
+                {blk.type === "figure" ? "Open figure in reader" : "Open passage in reader"}
               </Text>
             </Pressable>
           </View>
@@ -648,7 +702,7 @@ export function ComicView({
 
         <View style={{ paddingTop: 4, gap: 4 }}>
           <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: muted, letterSpacing: 0.9 }}>
-            SCENE PROMPT (TEXT-FREE)
+            {paper ? "DIAGRAM" : "SCENE PROMPT (TEXT-FREE)"}
           </Text>
           <Text style={{ fontFamily: sansFont, fontSize: 12, lineHeight: 18, color: muted }}>
             {panel.scene_prompt}
@@ -674,7 +728,7 @@ export function ComicView({
           {/* Style selector + generate bar */}
           <View className="flex-row flex-wrap items-center justify-between gap-2">
             <View className="flex-row flex-wrap items-center gap-2">
-              {STYLE_OPTIONS.map((opt) => {
+              {paper ? <Text style={{color:ink,fontWeight:"700",fontSize:18}}>Research diagrams</Text> : STYLE_OPTIONS.map((opt) => {
                 const active = style === opt.id;
                 return (
                   <Pressable
@@ -745,7 +799,7 @@ export function ComicView({
                 }}
               >
                 <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: "#FFFDF8" }}>
-                  {comic ? "Regenerate" : "Generate Comic"}
+                  {comic ? "Regenerate" : paper ? "Explain with diagrams" : "Generate Comic"}
                 </Text>
               </Pressable>
             </View>
@@ -768,7 +822,7 @@ export function ComicView({
             >
               <View className="flex-row flex-wrap items-center justify-between gap-2">
                 <Text style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "700", color: muted, letterSpacing: 0.7 }}>
-                  Dialogue language
+                  {paper ? "Diagram language" : "Dialogue language"}
                 </Text>
                 <View className="flex-row items-center gap-2">
                   {translatingBubbles && (
@@ -781,7 +835,7 @@ export function ComicView({
               </View>
               <TranslateLanguagePicker
                 value={bubbleLang}
-                onChange={(code) => void handleBubbleLanguageChange(code)}
+                onChange={(code) => {if(paper) {void runGeneration(style,undefined,code)} else void handleBubbleLanguageChange(code)}}
                 isNight={isNight}
                 disabled={translatingBubbles}
               />
@@ -809,7 +863,7 @@ export function ComicView({
               <Spot name="comic" width={128}/>
               <View style={{ alignItems: "center", gap: 6, width: "100%", maxWidth: 420 }}>
                 <Text style={{ fontFamily: serifFont, fontSize: 22, fontWeight: "700", color: ink }}>
-                  {generating ? "Illustrating this chapter…" : "Turn this chapter into a comic"}
+                  {paper ? (generating ? "Preparing diagrams…" : "Explore this section visually") : generating ? "Illustrating this chapter…" : "Turn this chapter into a comic"}
                 </Text>
                 <Text style={{ fontFamily: sansFont, fontSize: 13, color: muted, textAlign: "center" }}>
                   {error
@@ -818,7 +872,7 @@ export function ComicView({
                       ? progress.status === "queued" ? "Waiting for a worker…"
                         : progress.total === 0 ? "Analyzing the chapter and selecting key moments…"
                         : `Drawing panel ${Math.min(progress.total, progress.rendered + 1)} of ${progress.total} · ${progress.percent}%`
-                      : "Follow the chapter as an illustrated story. Select a panel to read its source."}
+                      : paper ? "See how the ideas connect. Select a diagram to check the original passage." : "Follow the chapter as an illustrated story. Select a panel to read its source."}
                 </Text>
                 {generating && (
                   <View
@@ -896,7 +950,7 @@ export function ComicView({
                       }}
                       style={{ position: "relative" }}
                     >
-                      {isSampleImg ? (
+                      {panel.diagram_steps?.length ? <ResearchDiagram panel={panel}/> : isSampleImg ? (
                         <SamplePanel panel={panel} style={comic.style} index={idx} />
                       ) : (
                         <AccountImage
@@ -1061,7 +1115,7 @@ export function ComicView({
             </View>
           )}
           {/* Continuity Bible compact bar */}
-          {comic && !generating && (
+          {!paper && comic && !generating && (
             <Pressable
               onPress={() => setBibleExpanded((v) => !v)}
               style={{
@@ -1199,7 +1253,7 @@ export function ComicView({
               borderColor: "#3A3A34",
             }}
           >
-            {isSampleImg ? (
+            {zPanel.diagram_steps?.length ? <ResearchDiagram panel={zPanel} zoom/> : isSampleImg ? (
               <SamplePanel panel={zPanel} style={comic.style} index={zoomPanelIndex} />
             ) : (
               <AccountImage

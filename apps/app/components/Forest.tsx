@@ -116,11 +116,11 @@ export function ForestHero(props: BannerProps) {
           <View style={{ position: "absolute", right: 0 }}>
             <Art sheet="forest" rect={[1185, 98, 487, 409]} width={487 * s} />
           </View>
-          <View style={{ height: 409 * s, alignItems: "center", paddingTop: s * 57 }}>
-            <Art sheet="forest" rect={[511, 155, 675, 183]} width={675 * s} label="Akshara" />
+          <View style={{ height: 409 * s, alignItems: "center", paddingTop: Math.max(s * 57, s * 318 - 197) }}>
+            <Art sheet="forest" rect={[511, 155, 675, 183]} width={Math.min(455, 675 * s)} label="Akshara" />
             <Tagline size={Math.min(27, 44 * s)} />
             <View style={{ position: "absolute", top: s * 318 }}>
-              <Actions {...props} width={Math.max(302, 620 * s)} />
+              <Actions {...props} width={Math.min(420, Math.max(302, 620 * s))} />
             </View>
           </View>
         </>

@@ -62,11 +62,18 @@ class AskAkshuRequest(StrictVoiceModel):
     code_mix: bool = False
 
 
+class AnswerSource(StrictVoiceModel):
+    block_id: str
+    page_number: int | None
+    text: str
+
+
 class AskAkshuResponse(StrictVoiceModel):
     document_id: str = Field(min_length=1)
     active_block_id: str | None = None
     question: str = Field(min_length=1)
     answer_text: str = Field(min_length=1)
+    sources: list[AnswerSource] = Field(default_factory=list)
     cited_block_ids: list[str] = Field(default_factory=list)
     audio_url: str
     duration_ms: int = Field(ge=0)
