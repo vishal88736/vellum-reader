@@ -410,3 +410,33 @@ def test_rest_endpoints_end_to_end_pdf_epub_and_page_peek(tmp_path: Path) -> Non
     assert client.post("/v1/documents/upload").status_code == 400
     assert client.get("/v1/documents/missing/status").status_code == 404
     assert client.get(f"/v1/documents/{doc_id}/page/99").status_code == 404
+
+
+def test_legacy_text_detection_and_ordered_ocr_batches():
+    from providers.base import OCRPageBlock
+    from services.ingest import broken_text_layer
+    from services.ocr import ProviderVisionOCRAdapter
+
+    assert broken_text_layer("u≤\\ø±+&É+ " * 10)
+    assert not broken_text_layer("వాల్మీకి రామాయణ కథను సంక్షిప్తంగా వివరించారు.")
+    assert not broken_text_layer("A résumé of café costs ≥ 10 and x+y = 9.")
+
+    class Vision:
+        provider_name = "test"
+
+        async def parse_document(self, data, *args):
+            with pymupdf.open(stream=data, filetype="pdf") as pages:
+                assert len(pages) <= 8
+                assert all(page.get_images() and not page.get_text() for page in pages)
+                return {i+1: [OCRPageBlock(text="ఉపవాచకం")] for i in range(len(pages))}
+
+    with pymupdf.open() as doc:
+        for _ in range(10):
+            doc.new_page(width=100, height=100)
+        progress = []
+        pages = ProviderVisionOCRAdapter(Vision(), is_live=True).parse_rendered_pages(
+            doc, [0, *range(2, 10)], "te", progress.append
+        )
+    assert progress == [8, 9]
+    assert 1 not in pages
+    assert pages[9][0].page_number == 10

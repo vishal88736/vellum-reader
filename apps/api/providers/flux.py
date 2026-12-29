@@ -5,14 +5,14 @@ import hashlib
 
 import httpx
 
-from providers.base import enforce_no_text_constraint
+from providers.base import art_direction, enforce_no_text_constraint
 
 FLUX_API_BASE = "https://api.bfl.ai/v1"
 FAL_API_BASE = "https://fal.run/fal-ai/flux/dev"
 NEGATIVE_CONSTRAINT = "strictly no text, no speech bubbles, no watermarks"
 EDITORIAL_GUARDRAIL = (
     "no text, no speech bubbles, no letters, no watermarks, "
-    "editorial flat-ink illustration on warm parchment #FAF6EE"
+    "one full-bleed illustration, no frames or split screens"
 )
 
 
@@ -22,7 +22,7 @@ def deterministic_seed(continuity_seed: str) -> int:
 
 
 def _apply_editorial_guardrail(scene_prompt: str, style_preset: str) -> str:
-    styled = f"Style preset: {style_preset}. {scene_prompt.rstrip('. ')}. {EDITORIAL_GUARDRAIL}"
+    styled = f"Style preset: {style_preset}. {art_direction(style_preset)} {scene_prompt.rstrip('. ')}. {EDITORIAL_GUARDRAIL}"
     return enforce_no_text_constraint(styled)
 
 

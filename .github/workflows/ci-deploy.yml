@@ -144,6 +144,10 @@ jobs:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}
           SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+          COMIC_PROVIDER: ${{ vars.AKSHARA_IMAGE_PROVIDER }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          COMIC_KEY: ${{ secrets.AKSHARA_COMIC_IMAGE_KEY }}
           RUNTIME_KEY: ${{ secrets.AKSHARA_RUNTIME_KEY }}
           RUNTIME_SECRET: ${{ secrets.AKSHARA_RUNTIME_SECRET }}
           ACCOUNTS_TABLE: ${{ vars.AKSHARA_ACCOUNTS_TABLE }}
@@ -168,9 +172,26 @@ jobs:
               raise SystemExit("Missing AKSHARA_GOOGLE_CLIENT_ID GitHub variable for private deployment")
           cur_env.setdefault("PORT", "8000")
           cur_env.setdefault("AKSHARA_STORAGE_DIR", "/app/data")
-          # 100% Sarvam AI stack defaults (single SARVAM_API_KEY powers every capability).
+          # Preserve the deployed provider unless explicitly changed.
           cur_env["LLM_PROVIDER"] = "sarvam"
-          cur_env["IMAGE_PROVIDER"] = "sarvam-svg"
+          provider = os.environ.get("COMIC_PROVIDER", "").strip() or cur_env.get("IMAGE_PROVIDER", "sarvam-svg")
+          if provider == "cloudflare":
+              for name in ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"):
+                  value = os.environ.get(name, "").strip()
+                  if not value:
+                      raise SystemExit(f"Set {name} before selecting Cloudflare")
+                  cur_env[name] = value
+          else:
+              cur_env.pop("CLOUDFLARE_API_TOKEN", None)
+              cur_env.pop("CLOUDFLARE_ACCOUNT_ID", None)
+          if provider == "openai":
+              key = os.environ.get("COMIC_KEY", "").strip() or cur_env.get("AKSHARA_COMIC_IMAGE_KEY")
+              if not key:
+                  raise SystemExit("Set the AKSHARA_COMIC_IMAGE_KEY secret before selecting openai")
+              cur_env["AKSHARA_COMIC_IMAGE_KEY"] = key
+          else:
+              cur_env.pop("AKSHARA_COMIC_IMAGE_KEY", None)
+          cur_env["IMAGE_PROVIDER"] = provider
           cur_env["TTS_INDIC_PROVIDER"] = "sarvam"
           cur_env["TTS_GLOBAL_PROVIDER"] = "bulbul"
           cur_env["STT_PROVIDER"] = "sarvam"

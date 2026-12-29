@@ -68,7 +68,7 @@ class AskAkshuResponse(StrictVoiceModel):
     question: str = Field(min_length=1)
     answer_text: str = Field(min_length=1)
     cited_block_ids: list[str] = Field(default_factory=list)
-    audio_url: str = Field(min_length=1)
+    audio_url: str
     duration_ms: int = Field(ge=0)
     provider: str = Field(min_length=1)
     fallback_used: bool = False

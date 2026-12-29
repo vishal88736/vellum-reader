@@ -1,7 +1,7 @@
 import { Modal } from "react-native";
 import { TranslateLanguagePicker } from "@/components/reader/LanguagePicker";
 import { stories } from "@/lib/stories";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AkshuMascot } from "@akshara/akshu";
 import { colors, fontFamilies } from "@akshara/tokens";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -34,6 +34,7 @@ import {
   fetchDocumentBlocks,
   fetchDocuments,
   fetchDocumentStatus,
+  translateStoredBlock,
   isSampleDocument,
 } from "@/lib/api";
 import { getTranslateLanguage } from "@/lib/languages";
@@ -131,6 +132,9 @@ export default function UnifiedDocumentScreen() {
       total_blocks: 0,
     };
 
+  const [translateChapter, setTranslateChapter] = useState(false);
+  const [translation, setTranslation] = useState<{key:string;lines:Record<string,string>;failed:boolean}>({key:"",lines:{},failed:false});
+  const [translationAttempt, setTranslationAttempt] = useState(0);
   const savedChapter = useAksharaStore((s) => s.progressByDoc[documentId]?.chapterIndex);
   const upsertDocument = useAksharaStore((s) => s.upsertDocument);
   const [chapter, setChapter] = useState(savedChapter ?? doc.current_chapter);
@@ -230,6 +234,36 @@ export default function UnifiedDocumentScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentId, chapter, retry]);
 
+  const translationKey = [documentId,chapter,targetLanguage].join("/");
+  const translating = translateChapter && readerMode === "read" && targetLanguage !== doc.detected_language;
+  const lines = useMemo(() => translation.key === translationKey ? translation.lines : {},
+    [translation.key, translation.lines, translationKey]);
+  const displayedBlocks = useMemo(() => translating
+    ? blocks.map(b => lines[b.block_id] ? {...b, text:lines[b.block_id]!} : b)
+    : blocks, [blocks, lines, translating]);
+  useEffect(()=>{
+    if (!translating || loading || !blocks.length || blocks[0]?.chapter_index !== chapter) return;
+    const controller = new AbortController();
+    const {signal} = controller;
+    const pending = blocks.filter(b=>!lines[b.block_id]);
+    async function translate() {
+      setTranslation({key:translationKey,lines,failed:false});
+      try {
+        for (const block of pending) {
+          if(signal.aborted) return;
+          const text = block.type==="equation" || !block.text.trim() ? block.text :
+            await translateStoredBlock(documentId,block.block_id,targetLanguage,signal);
+          if(signal.aborted) return;
+          setTranslation(prev=>({...prev,lines:{...prev.lines,[block.block_id]:text}}));
+        }
+      } catch {
+        if (!signal.aborted) setTranslation(prev=>({...prev,failed:true}));
+      }
+    }
+    void translate();
+    return ()=>controller.abort();
+  },[translating,loading,translationKey,blocks,translationAttempt]);
+
   // The static [id] page has no document title until the client resolves the URL.
   if (!hydrated) return <View style={{ flex: 1, backgroundColor: colors.parchment }} />;
 
@@ -256,6 +290,11 @@ export default function UnifiedDocumentScreen() {
 
   return (
     <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: pageBg }}>
+      {translating && <View style={{backgroundColor:surfaceBg,flexDirection:"row",alignItems:"center",gap:12,padding:10}}>
+        <Text style={{flex:1,color:ink}}>{activeLangMeta.label} · {Object.keys(lines).length}/{blocks.length}</Text>
+        {translation.failed && <Pressable onPress={()=>setTranslationAttempt(n=>n+1)}><Text style={{color:ink}}>Retry translation</Text></Pressable>}
+        <Pressable onPress={()=>setTranslateChapter(false)}><Text style={{color:ink}}>Show original</Text></Pressable>
+      </View>}
       {/* Storybook Forest Top Reader Bar matching reference dual-screen mockup */}
       {topBarVisible && (
         <View
@@ -493,10 +532,10 @@ export default function UnifiedDocumentScreen() {
           initialTool={tool}
           documentId={documentId}
           documentTitle={doc.title}
-          sourceLanguage={doc.detected_language}
+          sourceLanguage={translating ? targetLanguage : doc.detected_language}
           totalChapters={doc.total_chapters}
           author={doc.author}
-          blocks={blocks}
+          blocks={displayedBlocks}
           onChromeVisibilityChange={setChromeVisible}
           peekOpen={peekOpen}
           onPeekOpenChange={setPeekOpen}
@@ -727,11 +766,13 @@ export default function UnifiedDocumentScreen() {
                 <Text style={{ fontSize: 18, color: ink }}>×</Text>
               </Pressable>
             </View>
+            {readerMode==="read" && <Text style={{color:ink}}>Choose a language to translate this chapter.</Text>}
             <TranslateLanguagePicker
               value={targetLanguage}
               isNight={isNight}
               onChange={(lang) => {
                 setLanguage(lang);
+                setTranslateChapter(readerMode === "read");
                 setShowLanguage(false);
               }}
             />

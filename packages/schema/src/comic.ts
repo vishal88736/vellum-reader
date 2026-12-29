@@ -52,6 +52,7 @@ export const ComicPanelSchema = z
     dialogue: z.array(ComicDialogueLineSchema).default([]),
     is_twist_or_key_insight: z.boolean().default(false),
     image_url: z.string().min(1),
+    aspect_ratio: z.number().positive().nullish(),
   })
   .strict();
 export type ComicPanel = z.infer<typeof ComicPanelSchema>;

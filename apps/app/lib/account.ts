@@ -6,6 +6,8 @@ export const clientId = process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID || "";
 export const apiRoot = (
   process.env.EXPO_PUBLIC_API_URL || "http://localhost:8000"
 ).replace(/\/$/, "");
+const nativeKey = "akshara.session.v1";
+const secureStorage = () => import("expo-secure-store");
 let token = "";
 let uid = "";
 let revision = 0;
@@ -19,7 +21,7 @@ export const namespace = () => (clientId ? uid + "_" : "");
 function reset() {
   token = "";
   if (Platform.OS === "web") window.location.replace("/");
-  else void reloadAppAsync();
+  else void secureStorage().then(store => store.deleteItemAsync(nativeKey)).finally(() => reloadAppAsync());
 }
 
 export async function apiFetch(url: string, options: RequestInit = {}) {
@@ -48,6 +50,24 @@ export async function signIn(credential: string, onError: typeof report) {
   });
   if (!response.ok) throw new Error("Could not verify your Google account.");
   const data = await response.json();
+  if (Platform.OS !== "web") await (await secureStorage()).setItemAsync(nativeKey, data.token);
+  return activate(data, onError);
+}
+
+export async function resumeSession(onError: typeof report) {
+  const headers = new Headers({"X-Akshara-Resume": "1"});
+  if (Platform.OS !== "web") {
+    const stored = await (await secureStorage()).getItemAsync(nativeKey);
+    if (!stored) return null;
+    headers.set("Authorization", "Bearer " + stored);
+  }
+  const response = await fetch(apiRoot + "/v1/auth/session", {headers, credentials:"same-origin"});
+  if (response.status === 401) return null;
+  if (!response.ok) throw new Error("Could not restore session");
+  return activate(await response.json(), onError);
+}
+
+function activate(data: {token:string;uid:string;revision:number;email:string;reader:object}, onError:typeof report) {
   token = data.token;
   uid = data.uid;
   revision = data.revision;
@@ -105,8 +125,10 @@ export const cloudStorage: StateStorage = {
 export async function signOut() {
   try {
     await flush();
-    await apiFetch(apiRoot + "/v1/auth/session", { method: "DELETE" });
-  } finally {
-    reset();
+    const response = await apiFetch(apiRoot + "/v1/auth/session", { method: "DELETE" });
+    if (response.ok) reset();
+    else if (response.status !== 401) report("Could not sign out. Please retry.");
+  } catch {
+    report("Reconnect to sign out securely.");
   }
 }

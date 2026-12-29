@@ -43,7 +43,13 @@ async def parse_chapter_pdf(
     for start in range(0, len(page_numbers), 20):
         batch = page_numbers[start:start + 20]
         with pymupdf.open(source) as pdf, pymupdf.open() as selection:
+            from services.ingest import broken_text_layer
+
             for page in batch:
+                text = pdf[page - 1].get_text()
+                if broken_text_layer(text) or (len(text.strip()) < 20 and pdf[page - 1].get_images()):
+                    # These pages were already rendered and recognized at ingestion.
+                    return blocks
                 selection.insert_pdf(pdf, from_page=page - 1, to_page=page - 1, links=False, annots=False)
             data = selection.tobytes(garbage=3, deflate=True)
         pages = await provider.parse_document(data, "chapter.pdf", "application/pdf", language)

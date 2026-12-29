@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import mimetypes
 import sqlite3
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -68,6 +69,14 @@ class ArtifactStore:
         for path in directory.rglob("*"):
             if path.is_file():
                 self.publish(path)
+
+    def forget_document(self, document_id: str) -> None:
+        directory = self.root / "documents" / document_id
+        prefix = self._relative(directory) + "/"
+        with sqlite3.connect(self.index) as conn:
+            conn.execute("DELETE FROM artifacts WHERE substr(path, 1, ?) = ?", (len(prefix), prefix))
+        if directory.is_dir():
+            shutil.rmtree(directory)
 
     def restore(self, path: Path) -> Path:
         self._relative(path)

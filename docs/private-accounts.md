@@ -1,7 +1,7 @@
 # Akshara private accounts
 
 The Mumbai deployment uses the resources named in [accounts.env.example](../accounts.env.example).
-The API verifies the Google ID token against the registered web audience and derives the account key from the Google subject. No client secret is needed. The bearer session stays in memory and expires after 24 hours. Reloading requires sign-in again.
+The API verifies the Google ID token against the registered web audience and derives the account key from the Google subject. No client secret is needed. Sessions expire after 30 days or on sign-out. The website restores a session on same-origin requests using a Secure, HttpOnly cookie. Native builds use Expo SecureStore. Existing users need one fresh sign-in to enable restoration.
 
 ## Enable the service
 
@@ -19,3 +19,19 @@ DynamoDB stores PROFILE, READER and LIBRARY records under each USER partition. S
 Private S3 prefixes hold source files, generated media and zipped SQLite processing checkpoints. The API snapshots queued and completed work and commits the object reference conditionally in DynamoDB. A cold worker restores the latest committed checkpoint on first library access. Older snapshots remain for recovery and consume storage. Signed media links last five minutes. Treat them as private.
 
 Run the isolated tests from `apps/api` with `uv run --extra dev --extra cloud pytest tests/test_accounts.py`. These tests use synthetic identities and emulated AWS services.
+
+### Cloudflare illustrations
+
+The API reads `IMAGE_PROVIDER=cloudflare`, `CLOUDFLARE_ACCOUNT_ID` and
+`CLOUDFLARE_API_TOKEN` from the server environment or the ignored root
+`.env.local`. Set `AKSHARA_PROVIDER_MODE=live` and supply the Sarvam key for
+scene planning. Keep the token server-side. Use a Workers AI token limited to
+the selected Cloudflare account. For the Lightsail workflow, set repository
+variables `AKSHARA_IMAGE_PROVIDER=cloudflare` and `CLOUDFLARE_ACCOUNT_ID`
+and repository secret `CLOUDFLARE_API_TOKEN`.
+
+Generating a comic sends each scene description and relevant character details
+to Cloudflare Workers AI. This can include information from private uploads.
+FLUX.1 Schnell returns square artwork. The reader displays captions separately.
+Existing comics are kept until the reader selects Regenerate. Each generation
+uses Workers AI quota. Changing the dialogue language reuses the artwork.

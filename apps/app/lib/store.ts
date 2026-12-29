@@ -286,6 +286,7 @@ interface AksharaState {
   incrementStreak: () => void;
 
   // Offline Commute Pack IDs
+  hiddenSamples: string[];
   offlineDocIds: string[];
   setOfflineDocIds: (ids: string[]) => void;
   markDocOffline: (docId: string, cached: boolean) => void;
@@ -497,6 +498,7 @@ export const useAksharaStore = create<AksharaState>()(
       recordActivity: (kind, meta) => set((s) => applyActivityUpdate(s, kind, meta)),
       incrementStreak: () => set((s) => applyActivityUpdate(s, "review")),
 
+      hiddenSamples: [],
       offlineDocIds: [],
       setOfflineDocIds: (ids) => set({ offlineDocIds: ids }),
       markDocOffline: (docId, cached) =>
@@ -548,6 +550,7 @@ export const useAksharaStore = create<AksharaState>()(
         targetLanguage: state.targetLanguage,
         activeDocId: state.activeDocId,
         activeBlockId: state.activeBlockId,
+        hiddenSamples: state.hiddenSamples,
         offlineDocIds: state.offlineDocIds,
       }),
     },

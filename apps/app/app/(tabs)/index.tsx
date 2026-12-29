@@ -23,6 +23,7 @@ export default function HomeScreen() {
   const isWide = width >= 768;
   const router = useRouter();
 
+  const hidden = useAksharaStore(s=>s.hiddenSamples);
   const documents = useAksharaStore((s) => s.documents);
   const setDocuments = useAksharaStore((s) => s.setDocuments);
   const upsertDocument = useAksharaStore((s) => s.upsertDocument);
@@ -55,16 +56,17 @@ export default function HomeScreen() {
     const seen = new Set<string>();
     const combined: DocumentSummary[] = [];
     for (const d of [...documents, ...SAMPLE_DOCUMENTS]) {
-      if (seen.has(d.id)) continue;
+      if (seen.has(d.id) || hidden.includes(d.id)) continue;
       seen.add(d.id);
       combined.push(d);
     }
     return combined;
-  }, [documents]);
+  }, [documents, hidden]);
 
-  const primaryDoc = shelfDocs[0] ?? SAMPLE_DOCUMENTS[0]!;
+  const primaryDoc = shelfDocs[0];
 
-  const openDocument = (doc: DocumentSummary, mode: ReaderMode = "read", tool = "") => {
+  const openDocument = (doc: DocumentSummary | undefined, mode: ReaderMode = "read", tool = "") => {
+    if (!doc) return router.navigate("/reader");
     setActiveDocId(doc.id);
     setReaderMode(mode);
     recordActivity("read", { docTitle: doc.title });
@@ -158,7 +160,7 @@ export default function HomeScreen() {
     [
       "Simulations",
       "Explore key ideas with interactive, hands-on simulations.",
-      () => openDocument(SAMPLE_DOCUMENTS[0]!, "read", "simulate"),
+      () => openDocument(primaryDoc, "read", "simulate"),
     ],
   ] as const;
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -174,7 +176,7 @@ export default function HomeScreen() {
   const shelfGap = isWide ? 22 : 14;
   const [invite, setInvite] = useState(false);
   const invitation =
-    "Join me for an Akshara reading club! Let’s read “The Midnight Post” and share the moment that made us smile.";
+    "Join me for an Akshara reading club! Let’s pick a story and share the moment that made us smile.";
   return (
     <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: cream }}>
       <ScrollView ref={scroll} contentContainerStyle={{ paddingBottom: isWide ? 0 : 96 }}>
@@ -432,6 +434,7 @@ export default function HomeScreen() {
           </View>
         </View>
 
+        {storyDocuments.slice(0,2).some(d=>!hidden.includes(d.id)) && (
         <View
           onLayout={(e) => (offsets.current.stories = e.nativeEvent.layout.y)}
           style={{
@@ -447,10 +450,10 @@ export default function HomeScreen() {
             Short Stories ❧
           </Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 16 }}>
-            {storyDocuments.map((doc, i) => (
+            {storyDocuments.slice(0,2).map((doc, i) => hidden.includes(doc.id) ? null : (
               <Pressable accessibilityRole="button" key={doc.id} onPress={() => openDocument(doc)} style={{ gap: 6 }}>
                 <View style={{ borderRadius: 18, overflow: "hidden" }}>
-                  <Art sheet="stories" rect={storyArt[i]!} width={isWide ? (inner - 32) / 3 : Math.min(290, inner * 0.76)} />
+                  <Art sheet="stories" rect={storyArt[i]!} width={isWide ? Math.min(360,(inner - 16) / 2) : Math.min(290, inner * 0.76)} />
                 </View>
                 <Text style={{ color: colors.forest, fontFamily: sansFont }}>1 min read</Text>
                 <Text style={{ fontFamily: serifFont, fontSize: 20, fontWeight: "700", color: colors.espresso }}>
@@ -460,6 +463,7 @@ export default function HomeScreen() {
             ))}
           </ScrollView>
         </View>
+        )}
         <View
           onLayout={(e) => (offsets.current.clubs = e.nativeEvent.layout.y)}
           style={{

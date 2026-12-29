@@ -170,6 +170,7 @@ async def generate_chapter_audio(
         track = existing.track
         path = _get_voice(request).storage_dir / "documents" / document_id / "audio" / Path(track.audio_url).name
         if (not track.fallback_used and track.provider != "fallback-synth"
+                and (payload.mode != "podcast" or request.state.services.settings.akshara_provider_mode != "live" or path.name.endswith("_explain2_localized.wav"))
                 and path.name.endswith("_localized.wav") and request.state.services.artifacts.available(path)):
             return existing
 
@@ -356,7 +357,7 @@ async def ask_akshu(
             detail="Document has no indexed content blocks yet.",
         )
 
-    return _get_voice(request).ask_akshu(
+    return await run_in_threadpool(_get_voice(request).ask_akshu,
         document_id=document_id,
         document_title=doc.title,
         question=payload.question,

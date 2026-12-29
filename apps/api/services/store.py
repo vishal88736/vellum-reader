@@ -163,6 +163,10 @@ class DocumentStore:
                 recovered += result.rowcount
         return recovered
 
+    def delete_document(self, document_id: str) -> bool:
+        with self._lock, self._connect() as conn:
+            return conn.execute("DELETE FROM documents WHERE id = ?", (document_id,)).rowcount == 1
+
     def check_ready(self) -> None:
         """Exercise database writes and roll them back without changing user records."""
         with self._lock, self._connect() as conn:

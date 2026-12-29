@@ -61,7 +61,7 @@ def exercise(tmp_path, monkeypatch, table, bucket):
         data = response.json()
         return {"Authorization": "Bearer " + data["token"]}, data
 
-    with TestClient(create_app(cfg, ocr_adapter=StubIndicOCRAdapter())) as client:
+    with TestClient(create_app(cfg, ocr_adapter=StubIndicOCRAdapter()),base_url="https://testserver") as client:
         assert client.get("/ready").is_success
         assert client.get("/v1/documents").status_code == 401
         assert (
@@ -70,6 +70,10 @@ def exercise(tmp_path, monkeypatch, table, bucket):
         )
         monkeypatch.setattr(accounts, "verify", verified)
         a, alice = login(client, "alice")
+        resume = {"Sec-Fetch-Site":"same-origin","X-Akshara-Resume":"1"}
+        assert client.get("/v1/auth/session").status_code == 401
+        assert client.get("/v1/auth/session", headers=resume).json()["uid"] == alice["uid"]
+        assert client.get("/v1/auth/session", headers=a).json()["uid"] == alice["uid"]
         b, bob = login(client, "bob")
         assert alice["uid"] != bob["uid"]
         data = {
@@ -108,6 +112,8 @@ def exercise(tmp_path, monkeypatch, table, bucket):
         assert client.get(path + "/blocks", headers=a).status_code == 401
         assert client.delete("/v1/auth/session", headers=b).is_success
 
+        assert client.get("/v1/auth/session", headers=resume).status_code == 401
+
     with TestClient(
         create_app(cfg.model_copy(update={"storage_dir": tmp_path / "clean"}))
     ) as client:
@@ -121,6 +127,10 @@ def exercise(tmp_path, monkeypatch, table, bucket):
         assert image.is_success, image.text[:200]
         assert alice["uid"] in image.json()["url"]
         assert image.headers["cache-control"] == "private, no-store"
+        assert client.delete(path, headers=b).status_code == 404
+        assert client.delete(path, headers=a).status_code == 204
+        assert client.get(path + "/blocks", headers=a).status_code == 404
+        assert client.get(audio, headers=a).status_code == 404
         for headers in (a, b):
             assert client.delete("/v1/auth/session", headers=headers).is_success
 

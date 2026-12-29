@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 from pydantic import BaseModel
@@ -250,7 +251,7 @@ def test_global_tts_adapters_produce_valid_wav() -> None:
     asyncio.run(_run())
 
 
-def test_comic_live_image_provider_converts_png_and_flags_fallback(tmp_path: Path) -> None:
+def test_comic_live_image_provider_converts_png_and_rejects_placeholder(tmp_path: Path) -> None:
     png_bytes = _make_png_bytes()
 
     class StubPngImageProvider:
@@ -300,16 +301,16 @@ def test_comic_live_image_provider_converts_png_and_flags_fallback(tmp_path: Pat
         image_generator=ProviderComicImageGenerator(FailingImageProvider(), is_live=True),
         is_live=True,
     )
-    fail_chapter = fail_pipeline.generate_chapter(
-        document_id="doc2",
-        document_title="Test",
-        chapter_index=0,
-        blocks=blocks,
-        style="editorial_ink",
-        target_language="en",
-        max_panels=1,
-    )
-    assert fail_chapter.fallback_used is True
+    with pytest.raises(RuntimeError, match="Illustration failed"):
+        fail_pipeline.generate_chapter(
+            document_id="doc2",
+            document_title="Test",
+            chapter_index=0,
+            blocks=blocks,
+            style="editorial_ink",
+            target_language="en",
+            max_panels=1,
+        )
 
 
 def test_transcribe_decode_and_translate_endpoints(tmp_path: Path) -> None:
@@ -458,7 +459,7 @@ def test_transcribe_decode_and_translate_endpoints(tmp_path: Path) -> None:
     assert dec.fallback_used is False
     assert dec.symbols[0].symbol == "Q"
 
-    # Async audio job in live mode without real TTS transport falls back cleanly and marks fallback_used=True
+    # Async audio job in live mode must never report synthetic tones as a real narration.
     live_audio_post = live_client.post(
         f"/v1/documents/{live_doc_id}/chapters/0/audio",
         json={"mode": "verbatim", "language": "en", "code_mix": False},
@@ -467,9 +468,8 @@ def test_transcribe_decode_and_translate_endpoints(tmp_path: Path) -> None:
     live_audio_get = live_client.get(f"/v1/documents/{live_doc_id}/chapters/0/audio?mode=verbatim&language=en")
     assert live_audio_get.status_code == 200
     live_job = ChapterAudioJobResponse.model_validate(live_audio_get.json())
-    assert live_job.status == "ready"
-    assert live_job.track is not None
-    assert live_job.track.fallback_used is True
+    assert live_job.status == "failed"
+    assert live_job.track is None
 
 
 def test_registry_health_summary_type() -> None:

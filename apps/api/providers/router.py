@@ -12,6 +12,8 @@ from providers.base import (
     TTSProvider,
     VisionOCRProvider,
 )
+from providers.cloudflare import CloudflareImageProvider
+from providers.color_comic import ColorComicProvider
 from providers.flux import FalImageProvider, FluxImageProvider
 from providers.gemini import GeminiProvider
 from providers.groq import GroqProvider
@@ -156,6 +158,10 @@ def build_image_provider(settings: ProviderSettings | None = None) -> ImageProvi
     cfg = settings or get_provider_settings()
     if cfg.akshara_provider_mode == "mock" or cfg.image_provider == "mock":
         return MockImageProvider()
+    if cfg.image_provider == "cloudflare":
+        return CloudflareImageProvider(cfg.cloudflare_account_id, cfg.cloudflare_api_token)
+    if cfg.image_provider == "openai":
+        return ColorComicProvider(cfg.comic_image_key or "")
     if cfg.image_provider == "sarvam-svg" and cfg.sarvam_api_key:
         return SarvamSVGComicRenderer(
             api_key=cfg.sarvam_api_key,
@@ -259,6 +265,10 @@ def build_provider_registry(settings: ProviderSettings | None = None) -> Provide
     if cfg.akshara_provider_mode == "live":
         if not cfg.sarvam_api_key:
             warnings.append("SARVAM_API_KEY is not set; OCR/TTS/STT/translate/LLM/SVG will fall back.")
+        if isinstance(image, CloudflareImageProvider) and not image.configured:
+            warnings.append("Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN to enable comics.")
+        if cfg.image_provider == "openai" and not cfg.comic_image_key:
+            warnings.append("Set AKSHARA_COMIC_IMAGE_KEY to enable color panel generation.")
         if image.provider_name == "mock-image":
             warnings.append(
                 f"IMAGE_PROVIDER={cfg.image_provider} is missing API key; comic panels will use procedural fallback."

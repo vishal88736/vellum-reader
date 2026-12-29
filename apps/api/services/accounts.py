@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import State
@@ -24,6 +24,7 @@ class Login(BaseModel):
 
 class Reader(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    hiddenSamples: list[str] = Field(default_factory=list)
     vaultItems: list[dict] = Field(default_factory=list)
     streakDays: int = Field(default=0, ge=0)
     lastReadDate: str | None = None
@@ -105,7 +106,7 @@ class Accounts:
                 409, "Account changed on another device. Reload before saving."
             ) from exc
 
-    def login(self, body: Login):
+    def login(self, body: Login, response: Response):
         claims = verify(body.credential, self.cfg.google_client_id)
         uid = digest("google:" + claims["sub"])
         pk = "USER#" + uid
@@ -120,8 +121,12 @@ class Accounts:
         self.write(
             "SESSION#" + digest(token),
             "AUTH",
-            {"uid": {"S": uid}, "expiresAt": {"N": str(int(time.time()) + 86400)}},
+            {"uid": {"S": uid}, "expiresAt": {"N": str(int(time.time()) + 2592000)}},
         )
+        response.set_cookie("__Host-akshara", token, max_age=2592000, secure=True, httponly=True, samesite="strict")
+        return self.session_data(uid, email, token, state)
+
+    def session_data(self, uid, email, token, state):
         return {
             "token": token,
             "uid": uid,
@@ -132,6 +137,9 @@ class Accounts:
 
     def authenticate(self, request: Request):
         auth = request.headers.get("authorization", "")
+        self.validate_session(request, auth)
+
+    def validate_session(self, request, auth):
         if not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", auth):
             raise HTTPException(401, "Sign in required")
         session = "SESSION#" + digest(auth[7:])
@@ -174,8 +182,22 @@ class Accounts:
     def install(self, app):
         app.post("/v1/auth/google")(self.login)
 
+        @app.get("/v1/auth/session")
+        def resume(request: Request):
+            auth = request.headers.get("authorization")
+            if not auth:
+                if request.headers.get("sec-fetch-site") != "same-origin" or request.headers.get("x-akshara-resume") != "1":
+                    raise HTTPException(401, "Sign in required")
+                auth = "Bearer " + request.cookies.get("__Host-akshara", "")
+            self.validate_session(request, auth)
+            uid = request.state.uid
+            pk = "USER#" + uid
+            email = self.read(pk, "PROFILE")["email"]["S"]
+            return self.session_data(uid, email, auth[7:], self.read(pk, "READER"))
+
         @app.delete("/v1/auth/session", dependencies=[Depends(self.authenticate)])
-        def logout(request: Request):
+        def logout(request: Request, response: Response):
+            response.delete_cookie("__Host-akshara", secure=True, httponly=True, samesite="strict")
             self.db.delete_item(
                 TableName=self.cfg.accounts_table,
                 Key=key(request.state.session, "AUTH"),

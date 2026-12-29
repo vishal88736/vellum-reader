@@ -103,7 +103,8 @@ export function VoiceStage({
   const setMiniPlayer = useAksharaStore((s) => s.setMiniPlayer);
 
   const [mode, setMode] = useState<AudioMode>(initialMode);
-  const [language, setLanguage] = useState<string>("en");
+  const language = useAksharaStore(s=>s.targetLanguage);
+  const setLanguage = useAksharaStore(s=>s.setTargetLanguage);
   const [codeMix, setCodeMix] = useState<boolean>(false);
   const [track, setTrack] = useState<ChapterAudioResponse | null>(null);
   const [retry, setRetry] = useState(0);
@@ -305,6 +306,10 @@ export function VoiceStage({
         });
         setQaAnswer(res);
         setThinking(false);
+        if (!res.audio_url) {
+          setMicStatusNote("Speech unavailable. Read Akshu’s answer below.");
+          return;
+        }
         const replyUrl = res.audio_url.startsWith("sample://")
           ? res.audio_url
           : await mediaUrl(absoluteApiUrl(res.audio_url));
@@ -314,6 +319,7 @@ export function VoiceStage({
           }
         });
       } catch {
+        setMicStatusNote("Akshu couldn’t finish the request. Please try again.");
         setThinking(false);
       }
     },

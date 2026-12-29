@@ -9,7 +9,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 ProviderMode = Literal["mock", "live"]
 LLMProviderName = Literal["sarvam", "gemini", "groq", "mock"]
-ImageProviderName = Literal["sarvam-svg", "flux", "fal", "gemini", "mock"]
+ImageProviderName = Literal["sarvam-svg", "cloudflare", "openai", "flux", "fal", "gemini", "mock"]
 IndicTTSProviderName = Literal["sarvam", "mock"]
 GlobalTTSProviderName = Literal["bulbul", "cartesia", "elevenlabs", "mock"]
 STTProviderName = Literal["sarvam", "groq", "mock"]
@@ -159,6 +159,9 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("SARVAM_API_KEY", "AKSHARA_SARVAM_API_KEY"),
     )
+    cloudflare_account_id: str = Field(default="", validation_alias="CLOUDFLARE_ACCOUNT_ID")
+    cloudflare_api_token: str = Field(default="", validation_alias="CLOUDFLARE_API_TOKEN", repr=False, exclude=True)
+    comic_image_key: str | None = Field(default=None, validation_alias="AKSHARA_COMIC_IMAGE_KEY", repr=False)
     gemini_api_key: str | None = Field(
         default=None,
         validation_alias=AliasChoices("GEMINI_API_KEY", "AKSHARA_GEMINI_API_KEY"),

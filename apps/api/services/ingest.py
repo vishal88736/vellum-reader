@@ -91,6 +91,19 @@ def _bbox_overlaps_ratio(inner: BBox, outer: BBox) -> float:
     return inter_area / inner_area
 
 
+def broken_text_layer(text: str) -> bool:
+    """Legacy font glyph codes can look like dense selectable Latin text."""
+    chars = "".join(text.split())
+    if not chars:
+        return False
+    invalid = sum(c == "�" or unicodedata.category(c) in {"Co", "Cc"} for c in chars)
+    if invalid >= max(2, len(chars) * 0.035):
+        return True
+    extended = sum(0xA1 <= ord(c) <= 0xFF for c in chars)
+    symbols = sum(unicodedata.category(c) in {"Sm", "Sk"} or c in "·¸¡¿" for c in chars)
+    return len(chars) >= 24 and extended / len(chars) > 0.14 and symbols / len(chars) > 0.045
+
+
 def clean_and_reflow_text(raw_text: str) -> str:
     """Normalize Unicode, merge broken hyphenated line wraps, and reflow soft breaks."""
     if not raw_text:
@@ -190,11 +203,11 @@ def detect_language(text: str, hint: str | None = None) -> str:
 def _is_margin_band(bbox: BBox | None) -> bool:
     if bbox is None:
         return False
-    return bbox[3] <= 0.11 or bbox[1] >= 0.89
+    return bbox[3] <= 0.11 or bbox[1] >= 0.85
 
 
 def _normalize_header_footer(text: str) -> str:
-    return _NON_DIGIT_RE.sub("#", _WHITESPACE_RE.sub(" ", text).strip().lower())
+    return _NON_DIGIT_RE.sub("#", _WHITESPACE_RE.sub(" ", text).strip().lower()).strip("# ")
 
 
 def strip_repeating_headers_footers(pages_blocks: list[list[RawLayoutBlock]]) -> list[list[RawLayoutBlock]]:
@@ -604,10 +617,27 @@ class DocumentIngestionPipeline:
         with pymupdf.open(pdf_path) as doc:
             meta = doc.metadata or {}
             title = (meta.get("title") or "").strip() or None
+            if title and (title.lower().endswith((".pmd", ".indd")) or broken_text_layer(title)):
+                title = None
             author = (meta.get("author") or "").strip() or None
             total_pages = len(doc)
 
+            needs_vision = []
             for page_idx, page in enumerate(doc):
+                text = page.get_text()
+                if broken_text_layer(text) or (len(text.strip()) < 20 and page.get_images()):
+                    needs_vision.append(page_idx)
+            vision = {}
+            if needs_vision and hasattr(self._ocr, "parse_rendered_pages"):
+                vision = self._ocr.parse_rendered_pages(
+                    doc, needs_vision, language_hint, lambda n: report("parsing_layout", 20 + 38*n//len(needs_vision))
+                )
+            for page_idx, page in enumerate(doc):
+                if page_idx in vision:
+                    if not vision[page_idx] and broken_text_layer(page.get_text()):
+                        raise ValueError(f"No text recovered from page {page_idx + 1}. Retry processing.")
+                    pages_raw.append(vision[page_idx])
+                    continue
                 page_number = page_idx + 1
                 rect = page.rect
                 pw, ph = float(rect.width), float(rect.height)
@@ -731,7 +761,7 @@ class DocumentIngestionPipeline:
                     )
 
                 # 3. Scanned PDF page fallback via pluggable multilingual OCR adapter.
-                if raw_text_chars < 20 and not table_bboxes:
+                if (raw_text_chars < 20 and not table_bboxes) or page_idx in needs_vision:
                     pix = page.get_pixmap(dpi=150, alpha=False)
                     ocr_blocks = self._ocr.extract_blocks(
                         pix.tobytes("png"),
@@ -755,10 +785,15 @@ class DocumentIngestionPipeline:
         seen_first_heading = False
 
         for page_idx, page_blocks in enumerate(pages_cleaned):
-            sorted_page = sort_blocks_reading_order(page_blocks)
+            sorted_page = page_blocks if all(b.is_from_ocr for b in page_blocks) else sort_blocks_reading_order(page_blocks)
             body_blocks: list[RawLayoutBlock] = []
             footnote_blocks: list[RawLayoutBlock] = []
             for blk in sorted_page:
+                if blk.is_from_ocr and (
+                    blk.text.lower().startswith("this image contains no text.")
+                    or (_is_margin_band(blk.bbox) and blk.text.lower().startswith("this image contains "))
+                ):
+                    continue
                 if not blk.is_from_ocr:
                     blk.type = _classify_pdf_block(
                         blk,
@@ -783,10 +818,27 @@ class DocumentIngestionPipeline:
                 blk.chapter_index = current_chapter
                 ordered_blocks.append(blk)
 
+        # Bound long unsectioned scans so one Play or Translate action does not
+        # synthesize a whole textbook. Keep every page together.
+        if vision and current_chapter == 0 and total_pages > 8:
+            section = size = 0
+            first_page = previous_page = ordered_blocks[0].page_number if ordered_blocks else 1
+            for block in ordered_blocks:
+                if block.page_number != previous_page and (size >= 9000 or block.page_number - first_page >= 5):
+                    section += 1
+                    size = 0
+                    first_page = block.page_number
+                block.chapter_index = section
+                previous_page = block.page_number
+                size += len(block.text)
         final_blocks = _finalize_blocks(ordered_blocks)
+        if not final_blocks:
+            raise ValueError("No readable text was recovered from this document.")
         lang_sample = " ".join(b.text for b in final_blocks[:40])
         detected_language = detect_language(lang_sample, hint=language_hint)
 
+        if vision and not title:
+            title = next((b.text for b in final_blocks if b.page_number == 1 and 4 <= len(b.text) <= 100 and detect_language(b.text) == detected_language), None)
         report("rendering_previews", 85)
         if total_pages > 0:
             self.render_page_preview(document_id, 1, source_path=pdf_path, source_type="pdf")
@@ -882,6 +934,8 @@ class DocumentIngestionPipeline:
 
         report("cleaning_blocks", 65)
         final_blocks = _finalize_blocks(raw_blocks)
+        if not final_blocks:
+            raise ValueError("No readable text was recovered from this document.")
         lang_sample = " ".join(b.text for b in final_blocks[:40])
         detected_language = detect_language(lang_sample, hint=language_hint or epub_lang)
 
@@ -1076,6 +1130,8 @@ class DocumentIngestionPipeline:
 
         report("cleaning_blocks", 65)
         final_blocks = _finalize_blocks(raw_blocks)
+        if not final_blocks:
+            raise ValueError("No readable text was recovered from this document.")
         lang_sample = " ".join(b.text for b in final_blocks[:40])
         detected_language = detect_language(lang_sample, hint=language_hint)
 
@@ -1146,6 +1202,8 @@ class DocumentIngestionPipeline:
         )
         report("cleaning_blocks", 65)
         final_blocks = _finalize_blocks(raw_blocks)
+        if not final_blocks:
+            raise ValueError("No readable text was recovered from this document.")
         lang_sample = " ".join(b.text for b in final_blocks[:40])
         return IngestionResult(
             title=title,

@@ -78,7 +78,7 @@ export const AskAkshuResponseSchema = z
     question: z.string().min(1),
     answer_text: z.string().min(1),
     cited_block_ids: z.array(z.string()).default([]),
-    audio_url: z.string().min(1),
+    audio_url: z.string(),
     duration_ms: z.number().int().min(0),
     provider: z.string().min(1),
     fallback_used: z.boolean().optional(),

@@ -272,3 +272,24 @@ def test_unsupported_languages_return_400_instead_of_hindi_fallback(tmp_path):
             )
             assert tts_bad.status_code == 400
             assert "Unsupported language" in tts_bad.json()["detail"]
+
+
+def test_podcast_discards_unknown_sources_and_uses_requested_language():
+    from schemas.document import ContentBlock
+    from services.podcast import build_live_podcast
+
+    class Script:
+        provider_name = "test"
+
+        async def generate_json(self, prompt, schema, **kwargs):
+            assert "Telugu" in prompt
+            return schema.model_validate({"turns": [
+                {"speaker": "Host", "text": "ప్రశ్న", "block_id": "ch01_p001"},
+                {"speaker": "Explainer", "text": "wrong", "block_id": "ch01_p403"},
+                {"speaker": "Explainer", "text": "సమాధానం", "block_id": "ch01_p001"},
+            ]})
+
+    blocks = [ContentBlock(block_id="ch01_p001", chapter_index=0, page_number=1,
+                           type="paragraph", text="A river flows from a spring in the hills into the sea.")]
+    turns = build_live_podcast(Script(), "Rivers", blocks, "te")
+    assert [(t.speaker, t.text) for t in turns] == [("Host", "ప్రశ్న"), ("Explainer", "సమాధానం")]

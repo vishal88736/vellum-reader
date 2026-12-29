@@ -63,24 +63,7 @@ export const SAMPLE_DOCUMENTS: DocumentSummary[] = [
     total_chapters: 1,
     total_blocks: 8,
   },
-  {
-    id: "sample_akshara_sanskrit",
-    title: "अक्षर — Sound, Script & Clarity",
-    author: "Classical Sanskrit Digest",
-    source_type: "epub",
-    detected_language: "sa",
-    total_pages: 1,
-    status: "ready",
-    cover_color: colors.terracotta,
-    created_at: "2026-12-18T14:30:00Z",
-    stage: "ready",
-    progress: clientId ? 0 : 0.6,
-    current_chapter: 0,
-    current_page: 1,
-    total_chapters: 1,
-    total_blocks: 5,
-  },
-  ...storyDocuments,
+  ...storyDocuments.slice(0, 2),
 ];
 
 export const SAMPLE_BLOCKS: Record<string, ContentBlock[]> = Object.fromEntries(
@@ -136,6 +119,11 @@ export async function fetchDocuments(): Promise<DocumentSummary[]> {
   } catch {
     return [];
   }
+}
+
+export async function deleteUpload(id: string) {
+  const result = await apiFetch(API_BASE_URL + "/v1/documents/" + encodeURIComponent(id), {method:"DELETE"});
+  if (!result.ok && result.status !== 404) throw new Error(result.status === 409 ? "Processing is still running. Try again shortly." : "Could not delete this book.");
 }
 
 export async function uploadDocumentFile(params: {
@@ -194,6 +182,17 @@ export async function fetchDocumentBlocks(
     currentPage += 1;
   } while (currentPage <= totalPages);
   return items;
+}
+
+export async function translateStoredBlock(documentId:string,blockId:string,language:string,signal:AbortSignal) {
+  const response = await apiFetch(API_BASE_URL + "/v1/documents/" + documentId + "/translate-block", {
+    method:"POST", signal, headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({block_id:blockId,target_language:toTranslateBcp47(language)})
+  });
+  if (!response.ok) throw new Error("Translation failed");
+  const result = TranslateBlockResponseSchema.parse(await response.json());
+  if(result.fallback_used || !result.translated_text.trim()) throw new Error("Translation unavailable");
+  return result.translated_text;
 }
 
 export async function fetchBookForOffline(doc: DocumentSummary): Promise<ContentBlock[]> {
@@ -272,7 +271,7 @@ export async function translateBlockSelection(params: {
     if (resp.ok) {
       return TranslateBlockResponseSchema.parse(await resp.json());
     }
-    if (resp.status === 400) {
+    if (resp.status === 400 || clientId) {
       const errBody = await resp.json().catch(() => null);
       const detail =
         errBody && typeof errBody.detail === "string"
@@ -638,8 +637,9 @@ export async function askAkshuQuestion(params: {
       if (resp.ok) {
         return AskAkshuResponseSchema.parse(await resp.json());
       }
-    } catch {
-      // Fall through to grounded local answer.
+      if (clientId) throw new Error("Akshu could not answer. Please retry.");
+    } catch (err) {
+      if (clientId) throw err;
     }
   }
 

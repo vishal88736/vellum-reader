@@ -5,7 +5,7 @@ import type { DocumentSummary } from "@akshara/schema";
 import { colors } from "@akshara/tokens";
 import * as DocumentPicker from "expo-document-picker";
 import { useRouter, useLocalSearchParams } from "expo-router";
-import { Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Alert, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { PlusIcon, SearchIcon, UploadIcon } from "@/components/Icons";
 import {
@@ -16,7 +16,7 @@ import {
   sansFont,
   serifFont,
 } from "@/components/StorybookArt";
-import { SAMPLE_DOCUMENTS, fetchBookForOffline, fetchDocuments, uploadDocumentFile } from "@/lib/api";
+import { deleteUpload, SAMPLE_DOCUMENTS, fetchBookForOffline, fetchDocuments, uploadDocumentFile } from "@/lib/api";
 import { monitorUpload } from "@/lib/ingestion";
 import { useAksharaStore, type ReaderMode } from "@/lib/store";
 import { downloadDocumentForOffline, getStorageQuotaSnapshot, removeOfflineDocument } from "@/services/offlineCache";
@@ -40,6 +40,7 @@ export default function LibraryTabScreen() {
   const isWide = width >= 768;
   const router = useRouter();
 
+  const hidden = useAksharaStore(s=>s.hiddenSamples);
   const documents = useAksharaStore((s) => s.documents);
   const setDocuments = useAksharaStore((s) => s.setDocuments);
   const upsertDocument = useAksharaStore((s) => s.upsertDocument);
@@ -127,6 +128,36 @@ export default function LibraryTabScreen() {
     });
   };
 
+  const [deleteError, setDeleteError] = useState("");
+  function confirmDelete(doc: DocumentSummary) {
+    const sample = doc.id.startsWith("sample_");
+    const message = sample ? "Remove this default book from your library?" : "Delete this upload from your library and remove its reading progress? Saved marks will be kept.";
+    async function remove() {
+      try {
+        setDeleteError("");
+        if (!sample) await deleteUpload(doc.id);
+        await removeOfflineDocument(doc.id);
+        useAksharaStore.setState(s => {
+          const blocksByDoc = {...s.blocksByDoc};
+          const progressByDoc = {...s.progressByDoc};
+          delete blocksByDoc[doc.id];
+          delete progressByDoc[doc.id];
+          return {
+            blocksByDoc, progressByDoc,
+            hiddenSamples: sample ? Array.from(new Set([...s.hiddenSamples,doc.id])) : s.hiddenSamples,
+            documents: s.documents.filter(d=>d.id!==doc.id),
+            offlineDocIds:s.offlineDocIds.filter(id=>id!==doc.id),
+            ...(s.activeDocId===doc.id ? {activeDocId:null,activeBlockId:null} : {}),
+            ...(s.miniPlayer?.documentId===doc.id ? {miniPlayer:null} : {}),
+          };
+        });
+      } catch (err) { setDeleteError(err instanceof Error ? err.message : "Please retry."); }
+    }
+    if (Platform.OS==="web") {
+      if (window.confirm(doc.title+"\n"+message)) void remove();
+    } else Alert.alert(doc.title,message,[{text:"Cancel",style:"cancel"},{text:"Remove",style:"destructive",onPress:()=>void remove()}]);
+  }
+
   const toggleOfflinePack = async (doc: DocumentSummary) => {
     const cached = offlineDocIds.includes(doc.id);
     if (cached) {
@@ -150,7 +181,8 @@ export default function LibraryTabScreen() {
     markDocOffline(doc.id, true);
   };
 
-  const openDocument = (doc: DocumentSummary, mode: ReaderMode = "read") => {
+  const openDocument = (doc: DocumentSummary | undefined, mode: ReaderMode = "read") => {
+    if (!doc) return router.navigate("/reader");
     setActiveDocId(doc.id);
     setReaderMode(mode);
     recordActivity("read", { docTitle: doc.title });
@@ -161,12 +193,12 @@ export default function LibraryTabScreen() {
     const seen = new Set<string>();
     const combined: DocumentSummary[] = [];
     for (const d of [...documents, ...SAMPLE_DOCUMENTS]) {
-      if (seen.has(d.id)) continue;
+      if (seen.has(d.id) || hidden.includes(d.id)) continue;
       seen.add(d.id);
       combined.push(d);
     }
     return combined;
-  }, [documents]);
+  }, [documents, hidden]);
 
   const filteredDocs = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -186,7 +218,7 @@ export default function LibraryTabScreen() {
     });
   }, [allDocs, filter, offlineDocIds, query]);
 
-  const primaryDoc = allDocs[0] ?? SAMPLE_DOCUMENTS[0]!;
+  const primaryDoc = allDocs[0];
 
   const webDropProps =
     Platform.OS === "web"
@@ -347,6 +379,7 @@ export default function LibraryTabScreen() {
             )}
           </View>
 
+          {deleteError ? <Text accessibilityRole="alert" style={{color:"#912d23"}}>{deleteError}</Text> : null}
           {/* Filter Pills matching mockup */}
           <View style={{ flexDirection: "row", gap: 8, borderTopWidth: 1, borderColor: "#ded6c6", paddingTop: 12 }}>
             <View style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
@@ -604,6 +637,11 @@ export default function LibraryTabScreen() {
                           {pct}%
                         </Text>
                       </View>
+                      <Pressable accessibilityRole="button" accessibilityLabel={"Remove " + doc.title}
+                        onPress={event=>{event.stopPropagation();confirmDelete(doc);}}
+                        style={{alignSelf:"flex-start",paddingVertical:8,paddingRight:12}}>
+                        <Text style={{fontFamily:sansFont,fontSize:13,color:"#8a422e"}}>{doc.id.startsWith("sample_") ? "Remove" : "Delete"}</Text>
+                      </Pressable>
                     </View>
                   </Pressable>
                 );

@@ -146,7 +146,7 @@ class SarvamProvider:
         *,
         base_url: str = SARVAM_API_BASE,
         poll_interval_seconds: float = 2.0,
-        max_wait_seconds: float = 120.0,
+        max_wait_seconds: float = 300.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._api_key = api_key
@@ -305,7 +305,10 @@ class SarvamProvider:
                     },
                 )
                 resp.raise_for_status()
-                pieces.append(str(resp.json().get("translated_text", "")).strip())
+                piece = resp.json().get("translated_text")
+                if not isinstance(piece, str) or not piece.strip():
+                    raise RuntimeError("Translation provider returned an empty segment")
+                pieces.append(piece.strip())
         return " ".join(p for p in pieces if p).strip()
 
     async def extract_page_blocks(
@@ -324,7 +327,7 @@ class SarvamProvider:
         if hint_language and hint_language != "und":
             data["language"] = self._to_bcp47(hint_language)
         if mime_type == "application/pdf":
-            data["digital_text"] = "true"
+            data["digital_text"] = "false"
         async with httpx.AsyncClient(timeout=30.0, transport=self._transport) as client:
             start_resp = await client.post(
                 f"{self._base_url}/doc-ai/v1/job/parse",
@@ -369,6 +372,10 @@ class SarvamProvider:
                 if not text:
                     continue
                 tag = item.get("layout_tag") or "paragraph"
+                if tag.lower() in {"picture", "figure", "image", "illustration", "page-number"}:
+                    # Document Intelligence supplies generated descriptions for pictures.
+                    # Keep them out of the author's text, translation and spoken script.
+                    continue
                 box = item.get("bbox_norm") or []
                 bbox = None
                 if len(box) == 4 and 0 <= box[0] <= box[2] <= 1 and 0 <= box[1] <= box[3] <= 1:

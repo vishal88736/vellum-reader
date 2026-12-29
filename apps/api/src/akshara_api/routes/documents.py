@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
+import re
+import sqlite3
 import uuid
 from pathlib import Path
 from typing import Annotated
@@ -198,6 +200,29 @@ async def upload_document(
 async def list_documents(request: Request) -> DocumentListResponse:
     items = _get_store(request).list_documents()
     return DocumentListResponse(items=items, total=len(items))
+
+
+@router.delete("/{document_id}", status_code=204)
+def delete_document(request: Request, document_id: str) -> Response:
+    if not re.fullmatch(r"doc_[a-f0-9]{12}", document_id):
+        raise HTTPException(404, "Document not found.")
+    state = request.state.services
+    jobs = state.jobs
+    if not jobs.execution_lock.acquire(blocking=False):
+        raise HTTPException(409, "Processing in progress. Retry when it finishes.")
+    try:
+        with sqlite3.connect(jobs.db) as db:
+            if db.execute("SELECT 1 FROM work_items WHERE json_extract(payload, '$.document_id') = ? AND completed = 0", (document_id,)).fetchone():
+                raise HTTPException(409, "Wait until this book finishes processing.")
+            if not state.document_store.delete_document(document_id):
+                raise HTTPException(404, "Document not found.")
+            db.execute("DELETE FROM work_items WHERE json_extract(payload, '$.document_id') = ?", (document_id,))
+        state.artifacts.forget_document(document_id)
+        if hasattr(state, "checkpoint"):
+            state.checkpoint()
+        return Response(status_code=204)
+    finally:
+        jobs.execution_lock.release()
 
 
 @router.get("/{document_id}/status", response_model=DocumentStatusResponse)
@@ -466,17 +491,19 @@ async def translate_block(
                 )
             fallback_used = is_live
             if is_live:
-                logger.warning("Sarvam translate returned empty text; using offline fallback.")
+                logger.warning("Sarvam translate returned empty text.")
         except Exception as exc:
             fallback_used = is_live
-            note = f"Live translation failed ({exc}); served offline fallback."
+            note = "Translation unavailable."
             if is_live:
-                logger.warning("Sarvam translate failed (%s); using offline fallback.", exc)
+                logger.warning("Sarvam translate failed (%s)", type(exc).__name__)
     elif is_live and src_lang != tgt_lang and translator is None:
         fallback_used = True
         note = "SARVAM_API_KEY is missing in live mode; served offline fallback."
         logger.warning("translate-block requested in live mode without SARVAM_API_KEY.")
 
+    if is_live and fallback_used and src_bcp47 != tgt_bcp47:
+        raise HTTPException(502, "Translation unavailable. Please retry.")
     glossary = _OFFLINE_GLOSSARY.get(tgt_lang, {})
     normalized_key = source_text.strip(".,;:!?\"'()[]।").lower()
     if normalized_key in glossary:

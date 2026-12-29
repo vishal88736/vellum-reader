@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { AppState, Platform, Pressable, Text, View } from "react-native";
-import { clientId, flush, signIn, signOut } from "@/lib/account";
+import { clientId, flush, signIn, signOut, resumeSession } from "@/lib/account";
 import { useAksharaStore } from "@/lib/store";
 
 const Account = createContext("");
@@ -58,11 +58,9 @@ export function AccountGate({ children }: { children: ReactNode }) {
   const button = useRef<React.ComponentRef<typeof View>>(null);
   const busy = useRef(false);
 
-  async function accept(credential: string) {
-    if (busy.current) return;
-    busy.current = true;
-    try {
-      const account = await signIn(credential, setError);
+  const [restoring, setRestoring] = useState(Boolean(clientId));
+
+  function openAccount(account: Awaited<ReturnType<typeof signIn>>) {
       useAksharaStore.setState(
         {
           ...useAksharaStore.getInitialState(),
@@ -73,6 +71,25 @@ export function AccountGate({ children }: { children: ReactNode }) {
       );
       setError("");
       setEmail(account.email || "Google account");
+  }
+
+  useEffect(() => {
+    if (!clientId) return;
+    let active = true;
+    resumeSession(setError).then(account => {
+      if (active && account) openAccount(account);
+    }).catch(() => {
+      if (active) setError("Could not reconnect. Reload to try again.");
+    }).finally(() => { if (active) setRestoring(false); });
+    return () => { active = false; };
+  }, []);
+
+  async function accept(credential: string) {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      const account = await signIn(credential, setError);
+      openAccount(account);
     } catch {
       setError("Sign-in failed. Check your connection and try again.");
     } finally {
@@ -81,7 +98,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
   }
 
   useEffect(() => {
-    if (!clientId || Platform.OS !== "web" || email) return;
+    if (restoring || !clientId || Platform.OS !== "web" || email) return;
     const script = document.createElement("script");
     script.src = "https://accounts.google.com/gsi/client";
     script.onload = () => {
@@ -102,7 +119,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
       );
     document.head.appendChild(script);
     return () => script.remove();
-  }, [email]);
+  }, [email, restoring]);
 
   useEffect(() => {
     if (!email) return;
@@ -136,6 +153,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
   }
 
   if (!clientId) return children;
+  if (restoring) return <View style={{flex:1,alignItems:"center",justifyContent:"center",backgroundColor:"#FAF6EE"}}><Text>Opening your library…</Text></View>;
   if (email)
     return (
       <Account.Provider value={email}>

@@ -172,6 +172,32 @@ class ProviderVisionOCRAdapter:
         self._fallback = fallback or FallbackOCRAdapter()
         self.provider_name = provider.provider_name
 
+    def parse_rendered_pages(self, document, indices, language_hint, progress):
+        """Discard unusable font maps, preserve original numbering and provider reading order."""
+        import pymupdf
+        if not self._is_live or not hasattr(self._provider, "parse_document"):
+            return {}
+        output = {}
+        for offset in range(0, len(indices), 8):
+            batch = indices[offset:offset + 8]
+            with pymupdf.open() as raster:
+                for idx in batch:
+                    page = document[idx]
+                    rect = page.rect
+                    scale = min(175 / 72, 2600 / max(rect.width, rect.height))
+                    pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
+                    image_page = raster.new_page(width=rect.width, height=rect.height)
+                    image_page.insert_image(image_page.rect, stream=pix.tobytes("jpeg", jpg_quality=92))
+                parsed = _run_async(self._provider.parse_document(
+                    raster.tobytes(), "pages.pdf", "application/pdf", language_hint
+                ))
+            for number, idx in enumerate(batch, 1):
+                if number not in parsed:
+                    raise RuntimeError(f"OCR did not return page {idx + 1}. Retry processing.")
+                output[idx] = _ocr_blocks_to_raw(parsed[number], idx + 1)
+            progress(offset + len(batch))
+        return output
+
     def extract_blocks(
         self,
         image_bytes: bytes,
@@ -187,22 +213,11 @@ class ProviderVisionOCRAdapter:
             converted = _ocr_blocks_to_raw(items, page_number=page_number)
             if converted:
                 return converted
-            if self._is_live:
-                logger.warning(
-                    "OCR provider '%s' returned zero blocks on page %d; falling back to %s.",
-                    self._provider.provider_name,
-                    page_number,
-                    self._fallback.provider_name,
-                )
         except Exception as exc:
             if self._is_live:
-                logger.warning(
-                    "OCR provider '%s' failed on page %d (%s); falling back to %s.",
-                    self._provider.provider_name,
-                    page_number,
-                    exc,
-                    self._fallback.provider_name,
-                )
+                logger.warning("OCR failed on page %d (%s)", page_number, type(exc).__name__)
+        if self._is_live:
+            raise RuntimeError(f"OCR failed to recover text on page {page_number}. Retry processing.")
         return self._fallback.extract_blocks(
             image_bytes,
             page_number=page_number,

@@ -51,7 +51,7 @@ const serifFont = Platform.select({
 });
 
 const STYLE_OPTIONS: Array<{ id: ComicStyle; label: string }> = [
-  { id: "editorial_ink", label: "Editorial Ink" },
+  { id: "editorial_ink", label: "Color Sketch" },
   { id: "webtoon", label: "Webtoon" },
   { id: "whiteboard", label: "Whiteboard" },
 ];
@@ -901,7 +901,7 @@ export function ComicView({
                       ) : (
                         <AccountImage
                           path={absoluteApiUrl(panel.image_url)}
-                          style={{ width: "100%", aspectRatio: comic.style === "webtoon" ? 3 / 4 : 4 / 3, backgroundColor: mutedBg }}
+                          style={{ width: "100%", aspectRatio: panel.aspect_ratio ?? (comic.style === "webtoon" ? 3 / 4 : 4 / 3), backgroundColor: mutedBg }}
                           resizeMode="contain"
                           accessibilityLabel={panel.caption}
                         />
@@ -1204,7 +1204,7 @@ export function ComicView({
             ) : (
               <AccountImage
                 path={absoluteApiUrl(zPanel.image_url)}
-                style={{ width: "100%", aspectRatio: comic.style === "webtoon" ? 3 / 4 : 4 / 3, backgroundColor: mutedBg }}
+                style={{ width: "100%", aspectRatio: zPanel.aspect_ratio ?? (comic.style === "webtoon" ? 3 / 4 : 4 / 3), backgroundColor: mutedBg }}
                 resizeMode="contain"
                 accessibilityLabel={zCaption}
               />

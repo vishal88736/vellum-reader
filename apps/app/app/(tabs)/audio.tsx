@@ -1,3 +1,4 @@
+import { Text } from "react-native";
 import { useEffect } from "react";
 import { colors } from "@akshara/tokens";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -14,15 +15,17 @@ export default function AudioTabScreen() {
   const setDocumentBlocks = useAksharaStore((s) => s.setDocumentBlocks);
   const setActiveBlockId = useAksharaStore((s) => s.setActiveBlockId);
 
+  const hidden = useAksharaStore(s=>s.hiddenSamples);
+  const samples = SAMPLE_DOCUMENTS.filter(d=>!hidden.includes(d.id));
   const activeDoc =
     documents.find((d) => d.id === activeDocId) ??
-    SAMPLE_DOCUMENTS.find((d) => d.id === activeDocId) ??
+    samples.find((d) => d.id === activeDocId) ??
     documents[0] ??
-    SAMPLE_DOCUMENTS[0]!;
-  const blocks = blocksByDoc[activeDoc.id] ?? SAMPLE_BLOCKS[activeDoc.id] ?? [];
+    samples[0];
+  const blocks = activeDoc ? blocksByDoc[activeDoc.id] ?? SAMPLE_BLOCKS[activeDoc.id] ?? [] : [];
 
   useEffect(() => {
-    if (blocksByDoc[activeDoc.id]) return;
+    if (!activeDoc || blocksByDoc[activeDoc.id]) return;
     let alive = true;
     fetchDocumentBlocks(activeDoc.id)
       .then((items) => {
@@ -32,8 +35,9 @@ export default function AudioTabScreen() {
     return () => {
       alive = false;
     };
-  }, [activeDoc.id, blocksByDoc, setDocumentBlocks]);
+  }, [activeDoc?.id, blocksByDoc, setDocumentBlocks]);
 
+  if (!activeDoc) return <Text style={{padding:24}}>Add a book in Library to start listening.</Text>;
   return (
     <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: colors.parchment }}>
       <VoiceStage

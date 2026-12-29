@@ -111,6 +111,22 @@ class EmbeddingProvider(Protocol):
         ...
 
 
+def art_direction(style: str) -> str:
+    """Keep the scene planner and image providers on the same visual brief."""
+    styles = {
+        "editorial_ink": "hand-drawn dip-pen contours, fine cross-hatching, vivid layered watercolor washes on textured paper",
+        "webtoon": "vertical hand-drawn digital ink, expressive eyes, rich cel shading and atmospheric rim light",
+        "whiteboard": "clear hand-drawn field sketch, rounded marker lines, teal washes and orange highlights on white",
+    }
+    look = styles.get(style, styles["editorial_ink"])
+    return (
+        f"Single full-color comic panel with {look}. "
+        "Natural anatomy, vivid expressions, depth. "
+        "Keep faces, wardrobe and palette consistent. "
+        "No text or speech bubbles."
+    )
+
+
 def enforce_no_text_constraint(scene_prompt: str) -> str:
     """Guarantee comic image generation prompts exclude text, speech bubbles, and watermarks."""
     constraint = "strictly no text, no speech bubbles, no watermarks"

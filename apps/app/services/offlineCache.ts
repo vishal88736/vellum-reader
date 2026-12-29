@@ -186,6 +186,13 @@ export async function removeOfflineDocument(documentId: string): Promise<void> {
     }
   } else {
     try {
+      const SQLite = await import("expo-sqlite");
+      const db = await SQLite.openDatabaseAsync(namespace() + "akshara_offline.db");
+      await db.runAsync("DELETE FROM offline_blocks WHERE document_id = ?", documentId);
+    } catch {
+      // The cache table only exists after a successful offline download.
+    }
+    try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const FileSystem = require("expo-file-system") as {
         documentDirectory?: string;
