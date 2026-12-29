@@ -241,7 +241,8 @@ export function ComicView({
   >({});
   const bubbleReqRef = useRef(0);
 
-  const columns = layoutMode === "strip" || !isWide ? 1 : width >= 1120 && comic?.panels.length !== 4 ? 3 : 2;
+  const panelArea = width - (isWide && proofPanel ? 360 : 0);
+  const columns = layoutMode === "strip" || panelArea < 768 ? 1 : panelArea >= 1120 && comic?.panels.length !== 4 ? 3 : 2;
 
   const generationVersion = useRef(0);
 
@@ -669,7 +670,7 @@ export function ComicView({
           alignItems: "center",
         }}
       >
-        <View style={{ width: "100%", maxWidth: 1160, gap: 16 }}>
+        <View style={{ width: "100%", maxWidth: columns === 1 ? 620 : columns === 2 ? 940 : 1120, gap: 16 }}>
           {/* Style selector + generate bar */}
           <View className="flex-row flex-wrap items-center justify-between gap-2">
             <View className="flex-row flex-wrap items-center gap-2">

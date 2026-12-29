@@ -519,7 +519,7 @@ export function VoiceStage({
     audio.isPlaying || audio.isOverlayActive ? Math.max(0.18, audio.amplitude) : 0.08;
 
   return (
-    <View style={{flex:1,flexDirection:"row",backgroundColor:pageBg}}>
+    <View style={{flex:1,alignSelf:"center",width:"100%",maxWidth:1320,flexDirection:"row",backgroundColor:pageBg}}>
     {split&&<ScrollView ref={passageRef} style={{flex:1}} contentContainerStyle={{alignItems:"center",padding:32,gap:14}}>
       <Image source={STORYBOOK_ASSETS.chapterVignette} resizeMode="contain" style={{width:250,height:82}}/>
       <Text style={{fontFamily:serifFont,fontStyle:"italic",fontSize:18,color:ink}}>Chapter {chapterIndex+1}</Text>
@@ -536,7 +536,7 @@ export function VoiceStage({
         </Pressable>
       })}
     </ScrollView>}
-    <View style={{width:split?448:"100%",borderLeftWidth:split?1:0,borderColor:border}}>
+    <View style={{width:split?Math.min(424,width*0.4):"100%",borderLeftWidth:split?1:0,borderColor:border}}>
     <ScrollView
       ref={scrollRef}
       style={{ flex: 1, backgroundColor: pageBg }}
@@ -547,7 +547,7 @@ export function VoiceStage({
         alignItems: "center",
       }}
     >
-      <View style={{ width: "100%", maxWidth: 720, gap: 12 }}>
+      <View style={{ width: "100%", maxWidth: 540, gap: 12 }}>
         <Text style={{fontFamily:serifFont,fontSize:25,fontWeight:"700",color:ink}}>{mode==="podcast"?"Podcast":"Listen"}</Text>
         {/* Mode Toggle (Verbatim vs Paper Podcast) + Language Picker + Code-Mix */}
         <View

@@ -54,7 +54,7 @@ export default function TabsLayout() {
   const pathname = usePathname();
   const router = useRouter();
   if (isWide) {
-    const scale = Math.min(width / 1672, 1.18);
+    const scale = Math.min(width / 1672, 0.68);
     const links = [
       ["Library", () => router.navigate("/reader")],
       ...["Stories", "Clubs", "About"].map(
@@ -71,9 +71,11 @@ export default function TabsLayout() {
       <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: cream }}>
         <View
           style={{
-            marginHorizontal: "3.2%",
-            paddingHorizontal: "1.6%",
-            height: Math.max(60, 97 * scale),
+            alignSelf: "center",
+            width: "94%",
+            maxWidth: 1200,
+            paddingHorizontal: 12,
+            height: Math.max(60, 100 * scale),
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
@@ -86,7 +88,7 @@ export default function TabsLayout() {
             accessibilityLabel="Akshara home"
             onPress={() => router.navigate({ pathname: "/", params: { section: "home", visit: String(Date.now()) } })}
           >
-            <Logo width={254 * scale} />
+            <Logo width={Math.max(130, 254 * scale)} />
           </Pressable>
           <View style={{ flexDirection: "row", gap: 54 * scale }}>
             {links.map(([label, onPress]) => {

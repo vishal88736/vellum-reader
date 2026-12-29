@@ -187,7 +187,7 @@ export function DynamicBookCover({
   const mini = width < 64;
   const titleFontSize =
     illustration || sampleArt
-      ? width * (illustration ? 0.119 : 0.096)
+      ? Math.min(21, width * (illustration ? 0.119 : 0.096))
       : mini
         ? 7
         : width >= 150

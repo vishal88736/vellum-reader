@@ -30,9 +30,12 @@ export function AccountBar() {
     <View
       style={{
         flexDirection: "row",
+        width: "100%",
+        maxWidth: 1180,
+        alignSelf: "center",
         paddingHorizontal: 20,
         paddingVertical: 8,
-        backgroundColor: "#f5eedf",
+        backgroundColor: "#fefaf1",
         gap: 14,
       }}
     >

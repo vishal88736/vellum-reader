@@ -1,4 +1,4 @@
-import { Modal, Platform, Pressable, Text, View, useWindowDimensions } from "react-native";
+import { Modal, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { colors } from "@akshara/tokens";
 import { CloseIcon, UploadIcon } from "./Icons";
 import { Art, cream } from "./Forest";
@@ -31,8 +31,8 @@ export function UploadSheet({
           onPress={() => select(null)}
           style={{ position: "absolute", width: "100%", height: "100%" }}
         />
-        <View {...dropProps} style={{ width: w, borderRadius: 22, backgroundColor: cream, overflow: "hidden" }}>
-          <View style={{ padding: 20, gap: 15 }}>
+        <View {...dropProps} style={{ width: w, maxHeight: "92%", borderRadius: 22, backgroundColor: cream, overflow: "hidden" }}>
+          <ScrollView contentContainerStyle={{ padding: 20, gap: 15 }}>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
               <Text
                 style={{ fontFamily: serifFont, fontSize: mobile ? 23 : 27, fontWeight: "700", color: colors.espresso }}
@@ -99,7 +99,7 @@ export function UploadSheet({
                 </Text>
               )}
             </Pressable>
-          </View>
+          </ScrollView>
           {height > 440 && <Art sheet="forest" rect={[0, 507, 1672, 434]} width={w} />}
         </View>
       </View>

@@ -16,7 +16,7 @@ import { useAksharaStore, type ReaderMode } from "@/lib/store";
 import { downloadDocumentForOffline, getStorageQuotaSnapshot, removeOfflineDocument } from "@/services/offlineCache";
 
 export default function HomeScreen() {
-  const { width: screenWidth } = useWindowDimensions();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => setHydrated(true), []);
   const width = hydrated ? screenWidth : 390;
@@ -168,6 +168,10 @@ export default function HomeScreen() {
     if (section) scroll.current?.scrollTo({ y: offsets.current[section] ?? 0 });
   }, [section, visit]);
   const inner = Math.min(width - (isWide ? 80 : 40), 1080);
+  // Keep the illustrated scene in proportion on both wide and short windows.
+  const heroWidth = isWide ? Math.min(width - 48, 1180, Math.max(800, screenHeight * 1.36)) : width;
+  const shelfColumns = width >= 940 ? 5 : isWide ? 4 : width >= 540 ? 3 : 2;
+  const shelfGap = isWide ? 22 : 14;
   const [invite, setInvite] = useState(false);
   const invitation =
     "Join me for an Akshara reading club! Let’s read “The Midnight Post” and share the moment that made us smile.";
@@ -175,12 +179,14 @@ export default function HomeScreen() {
     <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: cream }}>
       <ScrollView ref={scroll} contentContainerStyle={{ paddingBottom: isWide ? 0 : 96 }}>
         <AccountBar />
-        <ForestHero
-          width={width}
-          start={() => openDocument(primaryDoc)}
-          explore={() => router.navigate("/reader")}
-          upload={isWide ? undefined : handleUpload}
-        />
+        <View style={{ alignSelf: "center", width: heroWidth, borderRadius: isWide ? 18 : 0, overflow: "hidden" }}>
+          <ForestHero
+            width={heroWidth}
+            start={() => openDocument(primaryDoc)}
+            explore={() => router.navigate("/reader")}
+            upload={isWide ? undefined : handleUpload}
+          />
+        </View>
         {/* Active upload feedback if user uploads straight from Home */}
         {uploadJob.active && (
           <View style={{ paddingHorizontal: 20, paddingTop: 20, alignItems: "center" }}>
@@ -244,7 +250,7 @@ export default function HomeScreen() {
         {/* === ONE BOOK, MANY WAYS TO READ === */}
         <View
           onLayout={(e) => (offsets.current.about = e.nativeEvent.layout.y)}
-          style={{ paddingHorizontal: isWide ? 40 : 20, paddingVertical: isWide ? 44 : 28, alignItems: "center" }}
+          style={{ paddingHorizontal: isWide ? 40 : 20, paddingVertical: isWide ? 32 : 28, alignItems: "center" }}
         >
           <View style={{ width: "100%", maxWidth: 1080, gap: isWide ? 28 : 20 }}>
             <View className="flex-row items-center justify-center gap-2.5">
@@ -252,7 +258,7 @@ export default function HomeScreen() {
               <Text
                 style={{
                   fontFamily: serifFont,
-                  fontSize: isWide ? 36 : Math.min(width * 0.052, 24),
+                  fontSize: isWide ? 29 : Math.min(width * 0.05, 24),
                   fontWeight: "700",
                   color: colors.espresso,
                   textAlign: "center",
@@ -288,13 +294,13 @@ export default function HomeScreen() {
                   <Art
                     sheet="stories"
                     rect={featureArt[index]!}
-                    width={Math.min((inner / (isWide ? 3 : 2)) * 0.78, 220)}
-                    height={Math.min((inner / (isWide ? 3 : 2)) * 0.34, 96)}
+                    width={Math.min((inner / (isWide ? 3 : 2)) * 0.76, 170)}
+                    height={Math.min((inner / (isWide ? 3 : 2)) * 0.33, 74)}
                   />
                   <Text
                     style={{
                       fontFamily: serifFont,
-                      fontSize: isWide ? 26 : 18,
+                      fontSize: isWide ? 21 : 18,
                       fontWeight: "700",
                       color: colors.espresso,
                       textAlign: "center",
@@ -305,7 +311,7 @@ export default function HomeScreen() {
                   <Text
                     style={{
                       fontFamily: serifFont,
-                      fontSize: isWide ? 18 : 14,
+                      fontSize: isWide ? 16 : 14,
                       lineHeight: isWide ? 21 : 17,
                       color: colors.espresso,
                       textAlign: "center",
@@ -357,14 +363,14 @@ export default function HomeScreen() {
               style={{
                 flexDirection: "row",
                 flexWrap: "wrap",
-                gap: isWide ? 22 : 14,
+                gap: shelfGap,
               }}
             >
-              {shelfDocs.slice(0, isWide ? 5 : 2).map((doc) => {
+              {shelfDocs.slice(0, shelfColumns).map((doc) => {
                 const persisted = progressByDoc[doc.id];
                 const pct = Math.round(Math.max(0, Math.min(1, persisted?.ratio ?? doc.progress ?? 0)) * 100);
                 const cached = offlineDocIds.includes(doc.id);
-                const coverW = Math.floor((inner - (isWide ? 88 : 14)) / (isWide ? 5 : 2));
+                const coverW = Math.floor((inner - shelfGap * (shelfColumns - 1)) / shelfColumns);
                 const coverH = Math.round(coverW * 1.32);
 
                 return (
@@ -444,7 +450,7 @@ export default function HomeScreen() {
             {storyDocuments.map((doc, i) => (
               <Pressable accessibilityRole="button" key={doc.id} onPress={() => openDocument(doc)} style={{ gap: 6 }}>
                 <View style={{ borderRadius: 18, overflow: "hidden" }}>
-                  <Art sheet="stories" rect={storyArt[i]!} width={isWide ? (inner - 32) / 3 : inner * 0.76} />
+                  <Art sheet="stories" rect={storyArt[i]!} width={isWide ? (inner - 32) / 3 : Math.min(290, inner * 0.76)} />
                 </View>
                 <Text style={{ color: colors.forest, fontFamily: sansFont }}>1 min read</Text>
                 <Text style={{ fontFamily: serifFont, fontSize: 20, fontWeight: "700", color: colors.espresso }}>

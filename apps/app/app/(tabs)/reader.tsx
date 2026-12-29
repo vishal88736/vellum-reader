@@ -207,10 +207,10 @@ export default function LibraryTabScreen() {
         } as Record<string, unknown>)
       : {};
 
-  const gridCols = isWide ? (width >= 1180 ? 5 : 4) : 2;
-  const maxInnerWidth = 1332;
+  const gridCols = width >= 980 ? 5 : width >= 760 ? 4 : width >= 540 ? 3 : 2;
+  const maxInnerWidth = 1080;
   const horizPad = isWide ? 30 : 16;
-  const gap = isWide ? 36 : 16;
+  const gap = isWide ? 22 : 16;
   const effectiveW = Math.min(width, maxInnerWidth + horizPad * 2) - horizPad * 2;
   const coverW = list ? 74 : Math.max(100, Math.floor((effectiveW - gap * (gridCols - 1)) / gridCols));
   const coverH = Math.round(coverW * 1.13);
@@ -244,7 +244,7 @@ export default function LibraryTabScreen() {
             explore={() => {
               setFilter("all");
               setQuery("");
-              scroll.current?.scrollTo({ y: isWide ? effectiveW * 0.19 : 220 });
+              scroll.current?.scrollTo({ y: effectiveW >= 700 ? effectiveW * 0.19 : 195 });
             }}
           />
 
@@ -252,7 +252,7 @@ export default function LibraryTabScreen() {
           <View className="flex-row flex-wrap items-center justify-between gap-3">
             <View className="flex-row items-center gap-2">
               <Text
-                style={{ fontFamily: serifFont, fontSize: isWide ? 44 : 24, fontWeight: "700", color: colors.espresso }}
+                style={{ fontFamily: serifFont, fontSize: isWide ? 32 : 24, fontWeight: "700", color: colors.espresso }}
               >
                 Library
               </Text>
@@ -349,18 +349,13 @@ export default function LibraryTabScreen() {
 
           {/* Filter Pills matching mockup */}
           <View style={{ flexDirection: "row", gap: 8, borderTopWidth: 1, borderColor: "#ded6c6", paddingTop: 12 }}>
-            <ScrollView
-              horizontal
-              style={{ flex: 1 }}
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 8 }}
-            >
+            <View style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
               {(
                 [
                   { id: "all", label: "All" },
                   { id: "books", label: "Books" },
-                  { id: "papers", label: "Research Papers" },
-                  { id: "classical", label: "Classical / Sanskrit" },
+                  { id: "papers", label: width < 540 ? "Papers" : "Research Papers" },
+                  { id: "classical", label: width < 540 ? "Classical" : "Classical / Sanskrit" },
                   { id: "offline", label: `Offline (${offlineDocIds.length})` },
                 ] as const
               ).map((chip) => {
@@ -370,7 +365,7 @@ export default function LibraryTabScreen() {
                     key={chip.id}
                     onPress={() => setFilter(chip.id)}
                     style={{
-                      paddingHorizontal: isWide ? 24 : 12,
+                      paddingHorizontal: isWide ? 15 : 9,
                       paddingVertical: isWide ? 9 : 8,
                       borderRadius: 999,
                       backgroundColor: active ? "#006225" : cream,
@@ -381,7 +376,7 @@ export default function LibraryTabScreen() {
                     <Text
                       style={{
                         fontFamily: sansFont,
-                        fontSize: isWide ? 16 : 12,
+                        fontSize: isWide ? 14 : 12,
                         fontWeight: "700",
                         color: active ? "#FFFDF8" : colors.espresso,
                       }}
@@ -391,7 +386,7 @@ export default function LibraryTabScreen() {
                   </Pressable>
                 );
               })}
-            </ScrollView>
+            </View>
 
             {[false, true].map((value) => (
               <Pressable
@@ -401,7 +396,8 @@ export default function LibraryTabScreen() {
                 accessibilityState={{ selected: list === value }}
                 onPress={() => setList(value)}
                 style={{
-                  width: isWide ? 50 : 32,
+                  width: isWide ? 40 : 34,
+                  height: isWide ? 38 : 34,
                   alignItems: "center",
                   justifyContent: "center",
                   borderWidth: 1,
@@ -572,10 +568,10 @@ export default function LibraryTabScreen() {
                         numberOfLines={2}
                         style={{
                           fontFamily: serifFont,
-                          fontSize: isWide ? 20 : 15,
+                          fontSize: isWide ? 17 : 15,
                           fontWeight: "700",
                           color: colors.espresso,
-                          lineHeight: isWide ? 23 : 18,
+                          lineHeight: isWide ? 21 : 18,
                         }}
                       >
                         {doc.title}

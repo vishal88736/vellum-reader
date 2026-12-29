@@ -230,6 +230,9 @@ export default function UnifiedDocumentScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentId, chapter, retry]);
 
+  // The static [id] page has no document title until the client resolves the URL.
+  if (!hydrated) return <View style={{ flex: 1, backgroundColor: colors.parchment }} />;
+
   const isNight = typography.theme === "night";
   const pageBg = typography.theme === "night" ? "#141210" : typography.theme === "light" ? "#FFFFFF" : colors.parchment;
   const surfaceBg = isNight ? "#1E1B17" : typography.theme === "light" ? "#FFFFFF" : colors.surface;
@@ -258,7 +261,7 @@ export default function UnifiedDocumentScreen() {
         <View
           className="flex-row items-center justify-between gap-2"
           style={{
-            paddingHorizontal: isWide ? 24 : 12,
+            paddingHorizontal: isWide ? Math.max(24, (width - 1160) / 2) : 12,
             paddingTop: 8,
             paddingBottom: 8,
             backgroundColor: surfaceBg,
@@ -543,7 +546,7 @@ export default function UnifiedDocumentScreen() {
           backgroundColor: surfaceBg,
           borderTopWidth: 1,
           borderTopColor: border,
-          paddingHorizontal: isWide ? 24 : 12,
+          paddingHorizontal: isWide ? Math.max(24, (width - 1160) / 2) : 12,
           paddingTop: 8,
           paddingBottom: isWide ? 10 : 8,
         }}
@@ -559,7 +562,7 @@ export default function UnifiedDocumentScreen() {
         >
           <View
             className="flex-row items-center gap-2.5"
-            style={{ width: isWide ? 310 : "100%", justifyContent: isWide ? "flex-start" : "space-between" }}
+            style={{ width: isWide ? Math.min(310, width * 0.32) : "100%", justifyContent: isWide ? "flex-start" : "space-between" }}
           >
             <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "600", color: muted }}>
               Ch. {chapter + 1} · ~{minutesLeft} min left

@@ -64,7 +64,7 @@ export function Logo({ width }: { width: number }) {
 }
 type BannerProps = { width: number; start: () => void; explore: () => void; upload?: () => void };
 function Actions({ width, start, explore, upload, library = false }: BannerProps & { library?: boolean }) {
-  const size = width / 23;
+  const size = Math.min(16, width / (library ? 20 : 22));
   const green = library ? "#006624" : "#244b1a";
   return (
     <View style={{ flexDirection: "row", width, gap: width * 0.035 }}>
@@ -76,7 +76,7 @@ function Actions({ width, start, explore, upload, library = false }: BannerProps
           onPress={i ? (upload ?? explore) : start}
           style={({ pressed }) => ({
             flex: 1,
-            height: Math.max(35, width * 0.112),
+            height: Math.min(46, Math.max(38, width * 0.112)),
             borderRadius: 99,
             backgroundColor: i ? "#fffaf0" : green,
             borderWidth: Math.max(1, width / 350),
@@ -105,7 +105,7 @@ function Actions({ width, start, explore, upload, library = false }: BannerProps
 export function ForestHero(props: BannerProps) {
   const { width } = props,
     s = width / 1672;
-  const desktop = width >= 768;
+  const desktop = width >= 720;
   return (
     <View style={{ alignItems: "center", backgroundColor: cream }}>
       {desktop ? (
@@ -118,18 +118,18 @@ export function ForestHero(props: BannerProps) {
           </View>
           <View style={{ height: 409 * s, alignItems: "center", paddingTop: s * 57 }}>
             <Art sheet="forest" rect={[511, 155, 675, 183]} width={675 * s} label="Akshara" />
-            <Tagline size={46 * s} />
-            <View style={{ position: "absolute", top: s * 327 }}>
-              <Actions {...props} width={632 * s} />
+            <Tagline size={Math.min(27, 44 * s)} />
+            <View style={{ position: "absolute", top: s * 318 }}>
+              <Actions {...props} width={Math.max(302, 620 * s)} />
             </View>
           </View>
         </>
       ) : (
         <>
           <View style={{ paddingTop: 20, alignItems: "center", gap: 10 }}>
-            <Art sheet="forest" rect={[511, 155, 675, 183]} width={Math.min(width * 0.7, 360)} label="Akshara" />
-            <Tagline size={Math.min(width * 0.052, 28)} />
-            <Actions {...props} width={Math.min(width * 0.93, 460)} />
+            <Art sheet="forest" rect={[511, 155, 675, 183]} width={Math.min(width * 0.7, 304)} label="Akshara" />
+            <Tagline size={Math.min(width * 0.052, 23)} />
+            <Actions {...props} width={Math.min(width * 0.91, 392)} />
           </View>
           <View style={{ width, height: 210 * s, flexDirection: "row", justifyContent: "space-between" }}>
             <Art sheet="forest" rect={[0, 297, 509, 210]} width={509 * s} />
