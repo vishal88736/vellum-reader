@@ -2,6 +2,7 @@ import type { ExpoConfig } from "expo/config";
 
 const apiUrl = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000";
 
+const iosId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
 const config: ExpoConfig = {
   name: "Akshara",
   slug: "akshara",
@@ -26,7 +27,17 @@ const config: ExpoConfig = {
       resizeMode: "contain",
     },
   },
-  plugins: ["expo-router"],
+  plugins: iosId
+    ? [
+        "expo-router",
+        [
+          "@react-native-google-signin/google-signin",
+          {
+            iosUrlScheme: iosId.split(".").reverse().join("."),
+          },
+        ],
+      ]
+    : ["expo-router"],
   experiments: {
     typedRoutes: true,
   },

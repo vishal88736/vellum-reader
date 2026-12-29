@@ -1,0 +1,35 @@
+[
+  {
+    "id": "sample_post",
+    "title": "The Midnight Post",
+    "paragraphs": [
+      "At twelve sharp, Pip found an envelope in the hollow of the clock tower. The address read, “To whoever is still awake.”",
+      "He flew first to the bakery. The baker, elbows deep in dough, shook her head. “I’ve only just woken up. Try the lighthouse.”",
+      "The light was turning, but the keeper was asleep. Pip took the long way home, checking every window. Even the moon was slipping under a blanket of cloud.",
+      "At dawn he landed on his own doorstep, exhausted. Then he read the address again.",
+      "Inside, in his mother’s careful handwriting, were four words. “Go to bed, Pip.”"
+    ]
+  },
+  {
+    "id": "sample_ticket",
+    "title": "A Ticket to Spring",
+    "paragraphs": [
+      "Miso bought the last ticket to Spring. The stationmaster punched a tiny flower through the corner and pointed to the green train.",
+      "They passed six frozen lakes and a forest of bare branches. At each stop a passenger climbed aboard with a pot of dirt.",
+      "“How far to Spring?” Miso asked. The conductor handed him a watering can.",
+      "All afternoon Miso walked the warm carriages, pouring a little water into every pot. By evening a hundred green hooks had lifted a hundred little caps of earth.",
+      "The train stopped. Outside, snow was falling. Inside, a yellow crocus opened beside his paw. “Here we are,” said the conductor."
+    ]
+  },
+  {
+    "id": "sample_lantern",
+    "title": "The Little Lantern",
+    "paragraphs": [
+      "Every evening Nila carried a lantern down the mushroom path to meet her father. Every evening he told her he could see its light from the far side of the hill.",
+      "One night the wind blew it out. Nila shook the lantern. She tried whispering to it. Nothing.",
+      "Then a tiny light blinked in the grass. She opened the glass door, but the firefly stayed where it was. Another blinked a few steps farther along. And another.",
+      "Nila followed them to the top of the hill, where her father was waiting, hat in hand.",
+      "“I could see you coming,” he said. “But how did you carry so many?”"
+    ]
+  }
+]

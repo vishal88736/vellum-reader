@@ -1,3 +1,6 @@
+import { mediaUrl } from "@/lib/account";
+import {MediaTableGrid,FigurePreviewArt} from "../reader/MediaLightboxModal";
+import {Spot} from "../Forest";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AkshuMascot } from "@akshara/akshu";
 import {
@@ -56,6 +59,7 @@ import { useAksharaStore } from "@/lib/store";
 import { useIsOffline } from "@/services/offlineCache";
 
 interface VoiceStageProps {
+  initialMode?:AudioMode;
   documentId: string;
   documentTitle: string;
   chapterIndex?: number;
@@ -76,6 +80,7 @@ const serifFont = Platform.select({
 });
 
 export function VoiceStage({
+  initialMode="verbatim",
   documentId,
   documentTitle,
   chapterIndex = 0,
@@ -84,6 +89,10 @@ export function VoiceStage({
 }: VoiceStageProps) {
   const { width } = useWindowDimensions();
   const isWide = width >= 768;
+  const split = width>=940;
+  const passageRef = useRef<ScrollViewInstance>(null);
+  const passageOffsets=useRef<Record<string,number>>({});
+  const transcriptTop=useRef(0);
   const isOffline = useIsOffline();
 
   const activeBlockId = useAksharaStore((s) => s.activeBlockId);
@@ -93,7 +102,7 @@ export function VoiceStage({
   const typography = useAksharaStore((s) => s.typography);
   const setMiniPlayer = useAksharaStore((s) => s.setMiniPlayer);
 
-  const [mode, setMode] = useState<AudioMode>("verbatim");
+  const [mode, setMode] = useState<AudioMode>(initialMode);
   const [language, setLanguage] = useState<string>("en");
   const [codeMix, setCodeMix] = useState<boolean>(false);
   const [track, setTrack] = useState<ChapterAudioResponse | null>(null);
@@ -172,7 +181,7 @@ export function VoiceStage({
           throw new Error("The audio track does not match your selection. Please retry.");
         }
         audio.loadTrack({
-          url: absoluteApiUrl(result.audio_url),
+          url: await mediaUrl(absoluteApiUrl(result.audio_url)),
           title: `${documentTitle} (${mode === "podcast" ? "Podcast" : "Verbatim"})`,
           artist: "Akshara",
           durationMs: result.duration_ms,
@@ -181,7 +190,7 @@ export function VoiceStage({
       } catch (err) {
         if (!signal.aborted) {
           setTrackErrorKind((prev) => prev ?? "error");
-          setTrackError(err instanceof Error ? err.message : "Audio unavailable.");
+          setTrackError(err instanceof Error && !/failed to fetch|network request failed/i.test(err.message) ? err.message : "Audio is unavailable. Check your connection and retry.");
         }
       } finally {
         if (!signal.aborted) setLoadingTrack(false);
@@ -228,11 +237,13 @@ export function VoiceStage({
     if (audio.isPlaying && activeEntry.block_id !== activeBlockId) {
       setActiveBlockId(activeEntry.block_id);
     }
+    const passageY=passageOffsets.current[activeEntry.block_id];
+    if(split && audio.isPlaying && passageY!==undefined)passageRef.current?.scrollTo({y:Math.max(0,passageY-110),animated:true});
     const y = sentenceOffsets.current[activeSentenceIdx];
     if (typeof y === "number" && audio.isPlaying) {
-      scrollRef.current?.scrollTo({ y: Math.max(0, y - 40), animated: true });
+      scrollRef.current?.scrollTo({ y: Math.max(0,transcriptTop.current + y - 128), animated: true });
     }
-  }, [activeBlockId, activeEntry, activeSentenceIdx, audio.isPlaying, setActiveBlockId]);
+  }, [split,activeBlockId, activeEntry, activeSentenceIdx, audio.isPlaying, setActiveBlockId]);
 
   useEffect(() => {
     if (!track || track.language !== language || track.mode !== mode || track.code_mix !== codeMix) return;
@@ -296,7 +307,7 @@ export function VoiceStage({
         setThinking(false);
         const replyUrl = res.audio_url.startsWith("sample://")
           ? res.audio_url
-          : absoluteApiUrl(res.audio_url);
+          : await mediaUrl(absoluteApiUrl(res.audio_url));
         audio.playOverlayClip(replyUrl, res.duration_ms, () => {
           if (wasPlayingBeforeAsk.current) {
             audio.play();
@@ -508,22 +519,41 @@ export function VoiceStage({
     audio.isPlaying || audio.isOverlayActive ? Math.max(0.18, audio.amplitude) : 0.08;
 
   return (
+    <View style={{flex:1,flexDirection:"row",backgroundColor:pageBg}}>
+    {split&&<ScrollView ref={passageRef} style={{flex:1}} contentContainerStyle={{alignItems:"center",padding:32,gap:14}}>
+      <Image source={STORYBOOK_ASSETS.chapterVignette} resizeMode="contain" style={{width:250,height:82}}/>
+      <Text style={{fontFamily:serifFont,fontStyle:"italic",fontSize:18,color:ink}}>Chapter {chapterIndex+1}</Text>
+      <Text style={{fontFamily:serifFont,fontWeight:"700",fontSize:32,textAlign:"center",color:ink}}>{documentTitle}</Text>
+      {blocks.map(block=>{
+        const selected=block.block_id===activeEntry?.block_id;
+        const cue=track?.alignment.find(entry=>entry.block_id===block.block_id);
+        return <Pressable key={block.block_id} accessibilityRole="button"
+          accessibilityLabel={(cue?"Seek to ":"Read ")+block.text}
+          onLayout={e=>passageOffsets.current[block.block_id]=e.nativeEvent.layout.y}
+          onPress={()=>{if(cue){audio.seekToMs(cue.start_ms);setActiveBlockId(block.block_id)}else onCiteBlock?.(block.block_id)}}
+          style={{width:"100%",maxWidth:680,borderRadius:10,padding:8,backgroundColor:selected?(isNight?"#383126":"#fff0c4"):"transparent"}}>
+          {block.type==="table"?<MediaTableGrid compact markdown={block.text} isNight={isNight}/>:block.type==="figure"?<FigurePreviewArt block={block} height={160}/>:<Text style={{fontFamily:serifFont,fontWeight:block.type==="heading"?"700":"400",fontSize:typography.fontSize,lineHeight:typography.fontSize*1.55,color:ink}}>{block.text}</Text>}
+        </Pressable>
+      })}
+    </ScrollView>}
+    <View style={{width:split?448:"100%",borderLeftWidth:split?1:0,borderColor:border}}>
     <ScrollView
       ref={scrollRef}
       style={{ flex: 1, backgroundColor: pageBg }}
       contentContainerStyle={{
-        paddingHorizontal: isWide ? 32 : 18,
+        paddingHorizontal: width<370?9:14,
         paddingTop: 18,
         paddingBottom: 120,
         alignItems: "center",
       }}
     >
-      <View style={{ width: "100%", maxWidth: 720, gap: 18 }}>
+      <View style={{ width: "100%", maxWidth: 720, gap: 12 }}>
+        <Text style={{fontFamily:serifFont,fontSize:25,fontWeight:"700",color:ink}}>{mode==="podcast"?"Podcast":"Listen"}</Text>
         {/* Mode Toggle (Verbatim vs Paper Podcast) + Language Picker + Code-Mix */}
         <View
           style={{
-            backgroundColor: cardBg,
-            borderRadius: 18,
+            backgroundColor: isNight?cardBg:colors.surface,
+            borderRadius: 14,
             borderWidth: 1,
             borderColor: border,
             padding: 14,
@@ -542,7 +572,7 @@ export function VoiceStage({
               {(
                 [
                   { id: "verbatim", label: "Verbatim" },
-                  { id: "podcast", label: "Paper Podcast" },
+                  { id: "podcast", label: "Podcast" },
                 ] as const
               ).map((opt) => {
                 const active = mode === opt.id;
@@ -589,7 +619,7 @@ export function VoiceStage({
 
           <View className="flex-row flex-wrap items-center justify-between gap-2">
             <View className="flex-row flex-wrap items-center gap-1.5">
-              {TTS_LANGUAGES.slice(0, 6).map((l) => {
+              {TTS_LANGUAGES.slice(0, 4).map((l) => {
                 const active = normalizeTranslateCode(language) === l.code;
                 return (
                   <Pressable
@@ -624,7 +654,7 @@ export function VoiceStage({
                 );
               })}
 
-              {!TTS_LANGUAGES.slice(0, 6).some((l) => l.code === normalizeTranslateCode(language)) && (() => {
+              {!TTS_LANGUAGES.slice(0, 4).some((l) => l.code === normalizeTranslateCode(language)) && (() => {
                 const meta = getTranslateLanguage(language);
                 return (
                   <View
@@ -665,7 +695,7 @@ export function VoiceStage({
             >
               <GlobeIcon size={13} color={isNight ? colors.gold : colors.forest} />
               <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "700", color: isNight ? colors.gold : colors.forest }}>
-                All 12 voices
+                Languages
               </Text>
               <ChevronDownIcon size={12} color={isNight ? colors.gold : colors.forest} />
             </Pressable>
@@ -695,8 +725,8 @@ export function VoiceStage({
             borderRadius: 24,
             borderWidth: 1,
             borderColor: isNight ? "#33312C" : "#E3DBC9",
-            paddingVertical: 24,
-            paddingHorizontal: 20,
+            paddingVertical: 14,
+            paddingHorizontal: width<375?10:16,
             alignItems: "center",
             gap: 14,
           }}
@@ -708,8 +738,8 @@ export function VoiceStage({
                   source={STORYBOOK_ASSETS.hostFox}
                   style={[
                     {
-                      width: 96,
-                      height: 96,
+                      width: width<380?68:90,
+                      height: width<380?68:90,
                       borderRadius: 48,
                       borderWidth: 2,
                       borderColor: isNight ? colors.gold : colors.forest,
@@ -740,8 +770,8 @@ export function VoiceStage({
                   source={STORYBOOK_ASSETS.hostBear}
                   style={[
                     {
-                      width: 96,
-                      height: 96,
+                      width: width<380?68:90,
+                      height: width<380?68:90,
                       borderRadius: 48,
                       borderWidth: 2,
                       borderColor: isNight ? colors.gold : colors.forest,
@@ -835,7 +865,7 @@ export function VoiceStage({
               maximumValue={Math.max(1000, audio.durationMs || track?.duration_ms || 1000)}
               value={Math.min(audio.positionMs, Math.max(1000, audio.durationMs || 1000))}
               onSlidingComplete={(val) => audio.seekToMs(val)}
-              minimumTrackTintColor={colors.terracotta}
+              minimumTrackTintColor={colors.forest}
               maximumTrackTintColor={isNight ? "#4A473E" : "#D6CCBA"}
               thumbTintColor={colors.teal}
               style={{ width: "100%", minWidth: 0, alignSelf: "stretch", height: 32 }}
@@ -851,7 +881,7 @@ export function VoiceStage({
           </View>
 
           {/* Transport Controls */}
-          <View className="flex-row items-center justify-center gap-3">
+          <View className="flex-row items-center justify-center" style={{gap:width<380?5:12}}>
             <Pressable
               onPress={() => audio.setRate(nextPlaybackSpeed(audio.playbackRate))}
               style={{
@@ -1079,9 +1109,9 @@ export function VoiceStage({
         )}
 
         {/* Synced Live Transcript (tap any sentence to seek immediately) */}
-        <View style={{ gap: 10 }}>
-          <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", letterSpacing: 1, color: muted }}>
-            SYNCED TRANSCRIPT · TAP ANY SENTENCE TO SEEK
+        <View onLayout={event=>transcriptTop.current=event.nativeEvent.layout.y} style={{ gap: 10 }}>
+          <Text style={{ fontFamily: serifFont, fontSize: 20, fontWeight: "700",color:ink }}>
+            {track?"Transcript":""}
           </Text>
 
           {track?.alignment.map((entry, idx) => {
@@ -1101,12 +1131,12 @@ export function VoiceStage({
                   backgroundColor: active
                     ? isNight
                       ? "#2B271F"
-                      : "#F3EDE2"
+                      : "#e5f2de"
                     : cardBg,
                   borderRadius: 12,
                   borderWidth: 1,
                   borderLeftWidth: active ? 4 : 1,
-                  borderColor: active ? colors.gold : border,
+                  borderColor: active ? colors.forest : border,
                   paddingHorizontal: 14,
                   paddingVertical: 11,
                   gap: 4,
@@ -1187,7 +1217,8 @@ export function VoiceStage({
             }}
           >
             <View className="flex-row items-center justify-between">
-              <Text style={{ fontFamily: serifFont, fontSize: 22, fontWeight: "700", color: isNight ? colors.nightInk : colors.espresso }}>
+              <Spot name="headphones" width={44}/>
+              <Text style={{ fontFamily: sansFont, fontSize: 22, fontWeight: "700", color: isNight ? colors.nightInk : colors.espresso }}>
                 Audio language
               </Text>
               <Pressable
@@ -1393,6 +1424,7 @@ export function VoiceStage({
         </View>
       </Modal>
     </ScrollView>
+    </View></View>
   );
 }
 

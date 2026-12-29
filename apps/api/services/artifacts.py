@@ -51,7 +51,7 @@ class ArtifactStore:
             key,
             ExtraArgs={
                 "ContentType": mimetypes.guess_type(path.name)[0] or "application/octet-stream",
-                "CacheControl": "private, max-age=3600",
+                "CacheControl": "private, no-store" if self.prefix.startswith("accounts/") else "private, max-age=3600",
             },
         )
         with sqlite3.connect(self.index) as conn:

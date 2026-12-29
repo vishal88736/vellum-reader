@@ -14,6 +14,7 @@ from schemas.document import (
     DocumentStatusResponse,
     DocumentSummary,
     ProcessingStage,
+    SourceType,
 )
 from schemas.voice import (
     AudioJobStatus,
@@ -21,6 +22,17 @@ from schemas.voice import (
     ChapterAudioJobResponse,
     ChapterAudioResponse,
 )
+
+
+_LEGACY_SAMPLES: dict[str, tuple[str, str]] = {
+    "sample_attention": ("Attention & Long-Form Memory", "en"),
+    "sample_akshara_sanskrit": ("अक्षर — Sound, Script & Clarity", "sa"),
+}
+_SAMPLE_STORIES: dict[str, tuple[str, list[str]]] = {
+    item["id"]: (item["title"], item["paragraphs"])
+    for item in json.loads(Path(__file__).with_name("stories.json").read_text("utf-8"))
+}
+SAMPLE_DOCUMENT_IDS: tuple[str, ...] = (*_LEGACY_SAMPLES, *_SAMPLE_STORIES)
 
 
 def _utc_now() -> str:
@@ -319,34 +331,58 @@ class DocumentStore:
             return self._row_to_summary(row)
 
     def ensure_sample(self, document_id: str) -> None:
-        """Materialize bundled text for the regular audio job and its foreign keys."""
-        samples = {
-            "sample_attention": ("Attention & Long-Form Memory", "en"),
-            "sample_akshara_sanskrit": ("अक्षर — Sound, Script & Clarity", "sa"),
-        }
-        if document_id not in samples:
+        """Materialize bundled sample text and stories for API routes and foreign keys."""
+        if document_id not in SAMPLE_DOCUMENT_IDS:
             return
         with self._lock:
             existing = self.get_document_summary(document_id)
             if existing and existing.total_blocks:
                 return
-            title, lang = samples[document_id]
-            data = json.loads(Path(__file__).with_name("sample_blocks.json").read_text("utf-8"))
-            blocks = [ContentBlock.model_validate(item) for item in data[document_id]]
+            if document_id in _LEGACY_SAMPLES:
+                title, lang = _LEGACY_SAMPLES[document_id]
+                data = json.loads(Path(__file__).with_name("sample_blocks.json").read_text("utf-8"))
+                blocks = [ContentBlock.model_validate(item) for item in data[document_id]]
+                author = "Akshara Editorial Lab" if lang == "en" else "Classical Sanskrit Digest"
+                source_type: SourceType = "pdf" if lang == "en" else "epub"
+                cover_color = "#1D4D4F"
+                created_at = None
+            else:
+                title, paragraphs = _SAMPLE_STORIES[document_id]
+                lang = "en"
+                blocks = [
+                    ContentBlock(
+                        block_id=f"ch01_p{idx:03d}",
+                        chapter_index=0,
+                        page_number=1,
+                        type="paragraph",
+                        text=text,
+                    )
+                    for idx, text in enumerate(paragraphs, start=1)
+                ]
+                author = "Akshara Stories"
+                source_type = "epub"
+                cover_color = "#1F4A23"
+                created_at = datetime(2026, 12, 29, tzinfo=timezone.utc)
             pages = max(b.page_number for b in blocks)
             if not existing:
                 self.create_document(DocumentRecord(
-                    id=document_id, title=title, source_type="pdf", detected_language=lang,
-                    total_pages=pages, status="ready", cover_color="#1D4D4F",
+                    id=document_id, title=title, author=author,
+                    source_type=source_type, detected_language=lang,
+                    total_pages=pages, status="ready", cover_color=cover_color,
+                    created_at=created_at or datetime.now(timezone.utc),
                 ))
             self.save_ingestion_result(
-                document_id, title=title, author=None, detected_language=lang,
+                document_id, title=title, author=author, detected_language=lang,
                 total_pages=pages, blocks=blocks,
             )
 
     def list_documents(self) -> list[DocumentSummary]:
+        placeholders = ", ".join("?" for _ in SAMPLE_DOCUMENT_IDS)
         with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT * FROM documents WHERE id NOT IN ('sample_attention', 'sample_akshara_sanskrit') ORDER BY created_at DESC").fetchall()
+            rows = conn.execute(
+                f"SELECT * FROM documents WHERE id NOT IN ({placeholders}) ORDER BY created_at DESC",
+                SAMPLE_DOCUMENT_IDS,
+            ).fetchall()
             return [self._row_to_summary(row) for row in rows]
 
     def get_status(self, document_id: str) -> DocumentStatusResponse | None:

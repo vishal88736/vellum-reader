@@ -1,3 +1,4 @@
+import { AccountGate } from "@/components/AccountGate";
 import "../global.css";
 import { useEffect } from "react";
 import { Stack } from "expo-router";
@@ -29,24 +30,29 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <StatusBar style="dark" />
-      <OfflineBanner />
-      <Stack
-        screenOptions={{
-          headerStyle: { backgroundColor: colors.parchment },
-          headerTintColor: colors.ink,
-          headerShadowVisible: false,
-          headerTitleStyle: {
-            fontFamily: headerFont,
-            fontWeight: "600",
-            color: colors.ink,
-          },
-          contentStyle: { backgroundColor: colors.parchment },
-        }}
-      >
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="doc/[id]" options={{ headerShown: false }} />
-        <Stack.Screen name="dev/akshu" options={{ title: "Akshu Debug · v2.0" }} />
-      </Stack>
+      <AccountGate>
+        <OfflineBanner />
+        <Stack
+          screenOptions={{
+            headerStyle: { backgroundColor: colors.parchment },
+            headerTintColor: colors.ink,
+            headerShadowVisible: false,
+            headerTitleStyle: {
+              fontFamily: headerFont,
+              fontWeight: "600",
+              color: colors.ink,
+            },
+            contentStyle: { backgroundColor: colors.parchment },
+          }}
+        >
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="doc/[id]" options={{ headerShown: false }} />
+          <Stack.Screen
+            name="dev/akshu"
+            options={{ title: "Akshu Debug · v2.0" }}
+          />
+        </Stack>
+      </AccountGate>
     </SafeAreaProvider>
   );
 }

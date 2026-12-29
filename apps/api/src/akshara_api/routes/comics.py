@@ -15,11 +15,11 @@ router = APIRouter(prefix="/v1/documents", tags=["comics"])
 
 
 def _get_store(request: Request) -> DocumentStore:
-    return request.app.state.document_store
+    return request.state.services.document_store
 
 
 def _get_comic_pipeline(request: Request) -> ComicGenerationPipeline:
-    return request.app.state.comic_pipeline
+    return request.state.services.comic_pipeline
 
 
 def _run_comic_job(
@@ -129,7 +129,7 @@ async def generate_comic_chapter(
             raise HTTPException(status_code=409, detail="Another comic style or language is being generated. Wait for it to finish.")
         return job
 
-    await request.app.state.jobs.submit(background_tasks, "comic", {"document_id": document_id, "chapter_index": chapter_index, "style": payload.style, "target_language": payload.target_language, "max_panels": payload.max_panels})
+    await request.state.services.jobs.submit(background_tasks, "comic", {"document_id": document_id, "chapter_index": chapter_index, "style": payload.style, "target_language": payload.target_language, "max_panels": payload.max_panels})
     return job
 
 
@@ -143,6 +143,7 @@ async def get_comic_chapter(
     chapter_index: int,
 ) -> ComicJobResponse:
     store = _get_store(request)
+    store.ensure_sample(document_id)
     if store.get_document_summary(document_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
@@ -167,14 +168,14 @@ async def get_comic_panel_image(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid panel filename.")
 
     panel_path = _get_comic_pipeline(request).find_panel_file(document_id, chapter_index, safe_name)
-    panel_path = panel_path or request.app.state.artifacts.find_panel(
+    panel_path = panel_path or request.state.services.artifacts.find_panel(
         document_id, chapter_index, safe_name
     )
     if panel_path is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Panel image not found.")
 
     return await run_in_threadpool(
-        request.app.state.artifacts.response,
+        request.state.services.artifacts.response,
         panel_path,
         media_type="image/webp",
         headers={"Cache-Control": "public, max-age=86400"},

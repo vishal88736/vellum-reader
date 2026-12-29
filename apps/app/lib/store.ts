@@ -1,3 +1,4 @@
+import { clientId, cloudStorage } from "./account";
 import { Platform } from "react-native";
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
@@ -536,7 +537,7 @@ export const useAksharaStore = create<AksharaState>()(
     }),
     {
       name: "akshara-client-state-v1",
-      storage: createJSONStorage(() => durableStorage),
+      storage: createJSONStorage(() => clientId ? cloudStorage : durableStorage),
       partialize: (state) => ({
         vaultItems: state.vaultItems,
         streakDays: state.streakDays,

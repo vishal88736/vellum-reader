@@ -196,6 +196,33 @@ export const BlockDecodeResponseSchema = z
   .strict();
 export type BlockDecodeResponse = z.infer<typeof BlockDecodeResponseSchema>;
 
+export const SimulateBlockRequestSchema = z
+  .object({
+    language: z.string().min(2).max(16).default("en"),
+  })
+  .strict();
+export type SimulateBlockRequest = z.infer<typeof SimulateBlockRequestSchema>;
+
+export const SimulateBlockResponseSchema = z
+  .object({
+    document_id: z.string().min(1),
+    block_id: z.string().regex(BLOCK_ID_RE),
+    language: z.string().min(2).max(16),
+    bcp47: z.string().min(4).max(16),
+    rtl: z.boolean().default(false),
+    should_simulate: z.boolean().default(true),
+    prism_probability: z.number().nullable().default(null),
+    title: z.string().min(1),
+    html: z.string().min(1),
+    provider: z.string().min(1),
+    cached: z.boolean().default(false),
+    fallback_used: z.boolean().default(false),
+    latency_ms: z.number().int().min(0),
+    note: z.string().nullable().default(null),
+  })
+  .strict();
+export type SimulateBlockResponse = z.infer<typeof SimulateBlockResponseSchema>;
+
 export const ProviderHealthResponseSchema = z
   .object({
     provider_mode: z.enum(["mock", "live"]),

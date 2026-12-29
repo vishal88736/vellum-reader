@@ -1,5 +1,5 @@
 import { colors, fontFamilies } from "@akshara/tokens";
-import { Modal, Platform, Pressable, Switch, Text, useWindowDimensions, View } from "react-native";
+import { Modal, ScrollView, Platform, Pressable, Switch, Text, useWindowDimensions, View } from "react-native";
 import { CloseIcon } from "@/components/Icons";
 import {
   useAksharaStore,
@@ -68,271 +68,158 @@ export function TypographySheet({ visible, onClose }: TypographySheetProps) {
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType={isWide ? "fade" : "slide"} onRequestClose={onClose}>
       <Pressable
         onPress={onClose}
         style={{
           flex: 1,
-          backgroundColor: "rgba(26,25,22,0.45)",
-          justifyContent: "flex-end",
-          alignItems: "center",
+          backgroundColor: isWide ? "rgba(26,25,22,0.05)" : "rgba(26,25,22,0.45)",
+          paddingTop: isWide ? 60 : 36,
+          paddingRight: isWide ? 30 : 0,
+          justifyContent: isWide ? "flex-start" : "flex-end",
+          alignItems: isWide ? "flex-end" : "center",
         }}
       >
         <Pressable
           onPress={() => undefined}
           style={{
             width: "100%",
-            maxWidth: 540,
+            maxHeight: "100%",
+            maxWidth: isWide ? 374 : 540,
+            borderRadius: isWide ? 15 : 0,
             backgroundColor: sheetBg,
             borderTopLeftRadius: 24,
             borderTopRightRadius: 24,
             borderWidth: 1,
             borderColor,
-            padding: 22,
-            gap: 20,
+            overflow: "hidden",
           }}
         >
-          <View className="flex-row items-center justify-between">
-            <View>
-              <Text
-                style={{
-                  fontFamily: sansFont,
-                  fontSize: 11,
-                  fontWeight: "700",
-                  letterSpacing: 1,
-                  color: isNight ? colors.gold : colors.forest,
-                }}
-              >
-                AA · READING SURFACE
-              </Text>
-              <Text
-                style={{
-                  fontFamily: sansFont,
-                  fontSize: 18,
-                  fontWeight: "700",
-                  color: textColor,
-                }}
-              >
-                Reading Preferences
-              </Text>
-            </View>
-            <Pressable
-              onPress={onClose}
-              accessibilityRole="button"
-              accessibilityLabel="Close typography settings"
-              style={{
-                width: 34,
-                height: 34,
-                borderRadius: 17,
-                backgroundColor: chipBg,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <CloseIcon size={16} color={textColor} />
-            </Pressable>
-          </View>
-
-          {/* Text scale A- / A+ with live % readout */}
-          <View style={{ gap: 8 }}>
+          <ScrollView contentContainerStyle={{ padding: 18, gap: 14 }}>
             <View className="flex-row items-center justify-between">
-              <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: textColor }}>
-                Text Size
-              </Text>
-              <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: isNight ? colors.gold : colors.teal }}>
-                {scalePercent}% · {Math.round(typography.fontSize)}px
-              </Text>
-            </View>
-            <View className="flex-row items-center gap-2">
+              <View>
+                <Text
+                  style={{
+                    fontFamily: sansFont,
+                    fontSize: 18,
+                    fontWeight: "700",
+                    color: textColor,
+                  }}
+                >
+                  Reading Preferences
+                </Text>
+              </View>
               <Pressable
-                onPress={() => adjustFontSize(-2)}
-                disabled={typography.fontSize <= MIN_FONT_SIZE}
+                onPress={onClose}
                 accessibilityRole="button"
-                accessibilityLabel="Decrease text size"
+                accessibilityLabel="Close typography settings"
                 style={{
-                  flex: 1,
-                  paddingVertical: 10,
-                  borderRadius: 12,
+                  width: 34,
+                  height: 34,
+                  borderRadius: 17,
                   backgroundColor: chipBg,
-                  borderWidth: 1,
-                  borderColor,
                   alignItems: "center",
-                  opacity: typography.fontSize <= MIN_FONT_SIZE ? 0.45 : 1,
+                  justifyContent: "center",
                 }}
               >
-                <Text style={{ fontFamily: sansFont, fontSize: 14, fontWeight: "700", color: textColor }}>
-                  A−
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => updateTypography({ fontSize: BASE_FONT_SIZE })}
-                accessibilityRole="button"
-                accessibilityLabel="Reset text size to 100 percent"
-                style={{
-                  paddingHorizontal: 14,
-                  paddingVertical: 10,
-                  borderRadius: 12,
-                  backgroundColor: scalePercent === 100 ? colors.teal : chipBg,
-                  borderWidth: 1,
-                  borderColor: scalePercent === 100 ? colors.teal : borderColor,
-                  alignItems: "center",
-                }}
-              >
-                <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: scalePercent === 100 ? colors.surface : textColor }}>
-                  100%
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => adjustFontSize(2)}
-                disabled={typography.fontSize >= MAX_FONT_SIZE}
-                accessibilityRole="button"
-                accessibilityLabel="Increase text size"
-                style={{
-                  flex: 1,
-                  paddingVertical: 10,
-                  borderRadius: 12,
-                  backgroundColor: chipBg,
-                  borderWidth: 1,
-                  borderColor,
-                  alignItems: "center",
-                  opacity: typography.fontSize >= MAX_FONT_SIZE ? 0.45 : 1,
-                }}
-              >
-                <Text style={{ fontFamily: sansFont, fontSize: 17, fontWeight: "700", color: textColor }}>
-                  A+
-                </Text>
+                <CloseIcon size={16} color={textColor} />
               </Pressable>
             </View>
-          </View>
 
-          {/* Line height toggle */}
-          <View style={{ gap: 8 }}>
-            <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: textColor }}>
-              Line Height
-            </Text>
-            <View className="flex-row gap-2">
-              {LINE_HEIGHT_OPTIONS.map((opt) => {
-                const active = typography.lineHeightMode === opt.id;
-                return (
-                  <Pressable
-                    key={opt.id}
-                    onPress={() => updateTypography({ lineHeightMode: opt.id })}
+            {/* Text scale A- / A+ with live % readout */}
+            <View style={{ gap: 8 }}>
+              <View className="flex-row items-center justify-between">
+                <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: textColor }}>
+                  Text Size
+                </Text>
+                <Text
+                  style={{
+                    fontFamily: sansFont,
+                    fontSize: 13,
+                    fontWeight: "700",
+                    color: isNight ? colors.gold : colors.teal,
+                  }}
+                >
+                  {scalePercent}% · {Math.round(typography.fontSize)}px
+                </Text>
+              </View>
+              <View className="flex-row items-center gap-2">
+                <Pressable
+                  onPress={() => adjustFontSize(-2)}
+                  disabled={typography.fontSize <= MIN_FONT_SIZE}
+                  accessibilityRole="button"
+                  accessibilityLabel="Decrease text size"
+                  style={{
+                    flex: 1,
+                    paddingVertical: 10,
+                    borderRadius: 12,
+                    backgroundColor: chipBg,
+                    borderWidth: 1,
+                    borderColor,
+                    alignItems: "center",
+                    opacity: typography.fontSize <= MIN_FONT_SIZE ? 0.45 : 1,
+                  }}
+                >
+                  <Text style={{ fontFamily: sansFont, fontSize: 14, fontWeight: "700", color: textColor }}>A−</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => updateTypography({ fontSize: BASE_FONT_SIZE })}
+                  accessibilityRole="button"
+                  accessibilityLabel="Reset text size to 100 percent"
+                  style={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 10,
+                    borderRadius: 12,
+                    backgroundColor: scalePercent === 100 ? colors.teal : chipBg,
+                    borderWidth: 1,
+                    borderColor: scalePercent === 100 ? colors.teal : borderColor,
+                    alignItems: "center",
+                  }}
+                >
+                  <Text
                     style={{
-                      flex: 1,
-                      paddingVertical: 10,
-                      borderRadius: 12,
-                      backgroundColor: active ? colors.teal : chipBg,
-                      borderWidth: 1,
-                      borderColor: active ? colors.teal : borderColor,
-                      alignItems: "center",
+                      fontFamily: sansFont,
+                      fontSize: 13,
+                      fontWeight: "700",
+                      color: scalePercent === 100 ? colors.surface : textColor,
                     }}
                   >
-                    <Text
-                      style={{
-                        fontFamily: sansFont,
-                        fontSize: 13,
-                        fontWeight: "700",
-                        color: active ? colors.surface : textColor,
-                      }}
-                    >
-                      {opt.label}
-                    </Text>
-                    <Text
-                      style={{
-                        fontFamily: sansFont,
-                        fontSize: 11,
-                        color: active ? "#DCE8E7" : mutedColor,
-                      }}
-                    >
-                      {opt.sub}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+                    100%
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => adjustFontSize(2)}
+                  disabled={typography.fontSize >= MAX_FONT_SIZE}
+                  accessibilityRole="button"
+                  accessibilityLabel="Increase text size"
+                  style={{
+                    flex: 1,
+                    paddingVertical: 10,
+                    borderRadius: 12,
+                    backgroundColor: chipBg,
+                    borderWidth: 1,
+                    borderColor,
+                    alignItems: "center",
+                    opacity: typography.fontSize >= MAX_FONT_SIZE ? 0.45 : 1,
+                  }}
+                >
+                  <Text style={{ fontFamily: sansFont, fontSize: 17, fontWeight: "700", color: textColor }}>A+</Text>
+                </Pressable>
+              </View>
             </View>
-          </View>
 
-          {/* Font family switcher */}
-          <View style={{ gap: 8 }}>
-            <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: textColor }}>
-              Typeface
-            </Text>
-            <View className="flex-row gap-2">
-              {FONT_OPTIONS.map((opt) => {
-                const active = typography.fontFamily === opt.id;
-                return (
-                  <Pressable
-                    key={opt.id}
-                    onPress={() => updateTypography({ fontFamily: opt.id })}
-                    style={{
-                      flex: 1,
-                      paddingVertical: 10,
-                      borderRadius: 12,
-                      backgroundColor: active ? colors.teal : chipBg,
-                      borderWidth: 1,
-                      borderColor: active ? colors.teal : borderColor,
-                      alignItems: "center",
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontFamily: sansFont,
-                        fontSize: 13,
-                        fontWeight: "700",
-                        color: active ? colors.surface : textColor,
-                      }}
-                    >
-                      {opt.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* Focus Beam toggle */}
-          <View
-            className="flex-row items-center justify-between"
-            style={{
-              backgroundColor: chipBg,
-              borderRadius: 14,
-              paddingHorizontal: 14,
-              paddingVertical: 12,
-              borderWidth: 1,
-              borderColor,
-            }}
-          >
-            <View style={{ flex: 1, paddingRight: 12 }}>
-              <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: textColor }}>
-                Focus Beam
-              </Text>
-              <Text style={{ fontFamily: sansFont, fontSize: 11, color: mutedColor }}>
-                Dim surrounding blocks to spotlight the active paragraph
-              </Text>
-            </View>
-            <Switch
-              value={typography.focusBeam}
-              onValueChange={(focusBeam) => updateTypography({ focusBeam })}
-              trackColor={{ false: "#C8C0B2", true: colors.teal }}
-              thumbColor={colors.surface}
-            />
-          </View>
-
-          {/* Column width (web / wide screens) */}
-          {isWide && (
+            {/* Line height toggle */}
             <View style={{ gap: 8 }}>
               <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: textColor }}>
-                Column Width
+                Line Height
               </Text>
               <View className="flex-row gap-2">
-                {COLUMN_WIDTH_OPTIONS.map((opt) => {
-                  const active = columnWidth === opt.id;
+                {LINE_HEIGHT_OPTIONS.map((opt) => {
+                  const active = typography.lineHeightMode === opt.id;
                   return (
                     <Pressable
                       key={opt.id}
-                      onPress={() => updateTypography({ columnWidth: opt.id })}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
+                      onPress={() => updateTypography({ lineHeightMode: opt.id })}
                       style={{
                         flex: 1,
                         paddingVertical: 10,
@@ -367,57 +254,179 @@ export function TypographySheet({ visible, onClose }: TypographySheetProps) {
                 })}
               </View>
             </View>
-          )}
 
-          {/* Paper theme circular swatches matching Reading Preferences mockup */}
-          <View style={{ gap: 10 }}>
-            <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: textColor }}>
-              Paper theme
-            </Text>
-            <View className="flex-row items-center justify-around gap-3">
-              {THEME_OPTIONS.map((opt) => {
-                const active = typography.theme === opt.id;
-                return (
-                  <Pressable
-                    key={opt.id}
-                    onPress={() => updateTypography({ theme: opt.id })}
-                    accessibilityRole="button"
-                    accessibilityLabel={opt.label}
-                    style={{ alignItems: "center", gap: 6, flex: 1 }}
-                  >
-                    <View
+            {/* Font family switcher */}
+            <View style={{ gap: 8 }}>
+              <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: textColor }}>Typeface</Text>
+              <View className="flex-row gap-2">
+                {FONT_OPTIONS.map((opt) => {
+                  const active = typography.fontFamily === opt.id;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      onPress={() => updateTypography({ fontFamily: opt.id })}
                       style={{
-                        width: 46,
-                        height: 46,
-                        borderRadius: 23,
-                        backgroundColor: opt.bg,
-                        borderWidth: active ? 2.5 : 1.5,
-                        borderColor: active ? colors.forest : borderColor,
+                        flex: 1,
+                        paddingVertical: 10,
+                        borderRadius: 12,
+                        backgroundColor: active ? colors.teal : chipBg,
+                        borderWidth: 1,
+                        borderColor: active ? colors.teal : borderColor,
                         alignItems: "center",
-                        justifyContent: "center",
                       }}
                     >
-                      {active && (
-                        <Text style={{ fontFamily: sansFont, fontSize: 18, fontWeight: "700", color: opt.id === "night" ? "#FFFDF8" : colors.forest }}>
-                          ✓
-                        </Text>
-                      )}
-                    </View>
-                    <Text
-                      style={{
-                        fontFamily: sansFont,
-                        fontSize: 12,
-                        fontWeight: active ? "700" : "500",
-                        color: textColor,
-                      }}
-                    >
-                      {opt.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+                      <Text
+                        style={{
+                          fontFamily: sansFont,
+                          fontSize: 13,
+                          fontWeight: "700",
+                          color: active ? colors.surface : textColor,
+                        }}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
             </View>
-          </View>
+
+            {/* Focus Beam toggle */}
+            <View
+              className="flex-row items-center justify-between"
+              style={{
+                backgroundColor: chipBg,
+                borderRadius: 14,
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                borderWidth: 1,
+                borderColor,
+              }}
+            >
+              <View style={{ flex: 1, paddingRight: 12 }}>
+                <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: textColor }}>
+                  Focus Beam
+                </Text>
+                <Text style={{ fontFamily: sansFont, fontSize: 11, color: mutedColor }}>
+                  Dim surrounding blocks to spotlight the active paragraph
+                </Text>
+              </View>
+              <Switch
+                value={typography.focusBeam}
+                onValueChange={(focusBeam) => updateTypography({ focusBeam })}
+                trackColor={{ false: "#C8C0B2", true: colors.teal }}
+                thumbColor={colors.surface}
+              />
+            </View>
+
+            {/* Column width (web / wide screens) */}
+            {isWide && (
+              <View style={{ gap: 8 }}>
+                <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: textColor }}>
+                  Column Width
+                </Text>
+                <View className="flex-row gap-2">
+                  {COLUMN_WIDTH_OPTIONS.map((opt) => {
+                    const active = columnWidth === opt.id;
+                    return (
+                      <Pressable
+                        key={opt.id}
+                        onPress={() => updateTypography({ columnWidth: opt.id })}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        style={{
+                          flex: 1,
+                          paddingVertical: 10,
+                          borderRadius: 12,
+                          backgroundColor: active ? colors.teal : chipBg,
+                          borderWidth: 1,
+                          borderColor: active ? colors.teal : borderColor,
+                          alignItems: "center",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontFamily: sansFont,
+                            fontSize: 13,
+                            fontWeight: "700",
+                            color: active ? colors.surface : textColor,
+                          }}
+                        >
+                          {opt.label}
+                        </Text>
+                        <Text
+                          style={{
+                            fontFamily: sansFont,
+                            fontSize: 11,
+                            color: active ? "#DCE8E7" : mutedColor,
+                          }}
+                        >
+                          {opt.sub}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
+
+            {/* Paper theme circular swatches matching Reading Preferences mockup */}
+            <View style={{ gap: 10 }}>
+              <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: textColor }}>
+                Paper theme
+              </Text>
+              <View className="flex-row items-center justify-around gap-3">
+                {THEME_OPTIONS.map((opt) => {
+                  const active = typography.theme === opt.id;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      onPress={() => updateTypography({ theme: opt.id })}
+                      accessibilityRole="button"
+                      accessibilityLabel={opt.label}
+                      style={{ alignItems: "center", gap: 6, flex: 1 }}
+                    >
+                      <View
+                        style={{
+                          width: 46,
+                          height: 46,
+                          borderRadius: 23,
+                          backgroundColor: opt.bg,
+                          borderWidth: active ? 2.5 : 1.5,
+                          borderColor: active ? colors.forest : borderColor,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        {active && (
+                          <Text
+                            style={{
+                              fontFamily: sansFont,
+                              fontSize: 18,
+                              fontWeight: "700",
+                              color: opt.id === "night" ? "#FFFDF8" : colors.forest,
+                            }}
+                          >
+                            ✓
+                          </Text>
+                        )}
+                      </View>
+                      <Text
+                        style={{
+                          fontFamily: sansFont,
+                          fontSize: 12,
+                          fontWeight: active ? "700" : "500",
+                          color: textColor,
+                        }}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          </ScrollView>
         </Pressable>
       </Pressable>
     </Modal>

@@ -171,3 +171,24 @@ class DecodeFormulaResponse(StrictModel):
     symbols: list[FormulaSymbol] = Field(min_length=1)
     provider: str = Field(min_length=1)
     fallback_used: bool = False
+
+
+class SimulateBlockRequest(StrictModel):
+    language: str = Field(default="en", min_length=2, max_length=16)
+
+
+class SimulateBlockResponse(StrictModel):
+    document_id: str = Field(min_length=1)
+    block_id: str = Field(pattern=r"^ch\d{2,}_p\d{3,}$")
+    language: str = Field(min_length=2, max_length=16)
+    bcp47: str = Field(min_length=4, max_length=16)
+    rtl: bool = False
+    should_simulate: bool = True
+    prism_probability: float | None = None
+    title: str = Field(min_length=1)
+    html: str = Field(min_length=1)
+    provider: str = Field(min_length=1)
+    cached: bool = False
+    fallback_used: bool = False
+    latency_ms: int = Field(ge=0)
+    note: str | None = None

@@ -1,3 +1,5 @@
+import { AccountImage } from "@/components/AccountImage";
+import {Art,Spot} from "@/components/Forest";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AkshuMascot } from "@akshara/akshu";
 import type { ComicChapter, ComicJobResponse, ComicPanel, ComicStyle, ContentBlock } from "@akshara/schema";
@@ -54,7 +56,15 @@ const STYLE_OPTIONS: Array<{ id: ComicStyle; label: string }> = [
   { id: "whiteboard", label: "Whiteboard" },
 ];
 
-/** Clean text-free SVG panel illustration matching style & continuity_bible anchors for sample docs. */
+const readingScenes = [[286,609,418,314],[863,612,422,316],[610,524,440,330]] as const;
+function SamplePanel({panel,style,index}:{panel:ComicPanel;style:ComicStyle;index:number}){
+  const [width,setWidth]=useState(0);
+  if(style!=="editorial_ink")return <ProceduralPanelArt panel={panel} style={style} index={index}/>;
+  return <View style={{width:"100%",aspectRatio:4/3,overflow:"hidden"}} onLayout={e=>setWidth(e.nativeEvent.layout.width)}>
+    {width>0&&<Art sheet="forest" width={width} height={width*.75} rect={readingScenes[index%readingScenes.length]!}/>}
+  </View>
+}
+
 function ProceduralPanelArt({
   panel,
   style,
@@ -75,16 +85,6 @@ function ProceduralPanelArt({
   return (
     <View style={{ width: "100%", aspectRatio: 4 / 3, backgroundColor: bg, overflow: "hidden" }}>
       <Svg width="100%" height="100%" viewBox="0 0 320 240">
-        {style === "editorial_ink" && (
-          <>
-            <Rect x={0} y={168} width={320} height={72} fill="#EFE8D9" />
-            <Line x1={0} y1={168} x2={320} y2={168} stroke={colors.ink} strokeWidth={2.5} />
-            {[24, 52, 80, 240, 268, 296].map((x) => (
-              <Line key={x} x1={x} y1={176} x2={x - 8} y2={188} stroke="#D4C9B6" strokeWidth={1.6} />
-            ))}
-          </>
-        )}
-
         {style === "webtoon" && (
           <>
             <Rect x={0} y={0} width={320} height={106} fill="#F7F2E8" />
@@ -322,7 +322,7 @@ export function ComicView({
           });
           setComic({ ...preview, fallback_used: true });
         }
-        setError("Could not reach comic generation. Check your connection and try again.");
+        setError(isSampleDocument(documentId)?"Offline preview with sample artwork.":"Could not reach comic generation. Check your connection and try again.");
       } finally {
         if (version === generationVersion.current) setGenerating(false);
       }
@@ -767,7 +767,7 @@ export function ComicView({
             >
               <View className="flex-row flex-wrap items-center justify-between gap-2">
                 <Text style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "700", color: muted, letterSpacing: 0.7 }}>
-                  BUBBLE LANGUAGE · NO ART REGEN
+                  Dialogue language
                 </Text>
                 <View className="flex-row items-center gap-2">
                   {translatingBubbles && (
@@ -805,10 +805,10 @@ export function ComicView({
                 gap: 14,
               }}
             >
-              <AkshuMascot state="thinking" size={112} animated />
+              <Spot name="comic" width={128}/>
               <View style={{ alignItems: "center", gap: 6, width: "100%", maxWidth: 420 }}>
                 <Text style={{ fontFamily: serifFont, fontSize: 22, fontWeight: "700", color: ink }}>
-                  {generating ? "Storyboarding chapter panels…" : "Turn this chapter into a comic"}
+                  {generating ? "Illustrating this chapter…" : "Turn this chapter into a comic"}
                 </Text>
                 <Text style={{ fontFamily: sansFont, fontSize: 13, color: muted, textAlign: "center" }}>
                   {error
@@ -842,50 +842,6 @@ export function ComicView({
                 )}
               </View>
             </View>
-          )}
-
-          {/* Continuity Bible compact bar */}
-          {comic && !generating && (
-            <Pressable
-              onPress={() => setBibleExpanded((v) => !v)}
-              style={{
-                backgroundColor: mutedBg,
-                borderRadius: 12,
-                paddingHorizontal: 14,
-                paddingVertical: 10,
-                borderWidth: 1,
-                borderColor: isNight ? "#3A3832" : "#DED5C5",
-                gap: 8,
-              }}
-            >
-              <View className="flex-row flex-wrap items-center justify-between gap-2">
-                <View className="flex-row items-center gap-2">
-                  <SparkleIcon size={13} color={colors.gold} />
-                  <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: ink, letterSpacing: 0.7 }}>
-                    CONTINUITY BIBLE · {comic.style.toUpperCase()}
-                  </Text>
-                </View>
-                <View className="flex-row items-center gap-1.5">
-                  {comic.continuity_bible.entities.map((ent) => (
-                    <View
-                      key={ent.name}
-                      className="flex-row items-center gap-1"
-                      style={{ backgroundColor: cardBg, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 }}
-                    >
-                      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: ent.palette_hex }} />
-                      <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: ink }}>
-                        {ent.name}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              </View>
-              {bibleExpanded && (
-                <Text style={{ fontFamily: sansFont, fontSize: 12, color: muted }}>
-                  {comic.continuity_bible.summary}
-                </Text>
-              )}
-            </Pressable>
           )}
 
           {/* Dual Layout: Vertical Webtoon strip (< 768px) vs 2–3 panel Editorial Spread (>= 768px) */}
@@ -940,10 +896,10 @@ export function ComicView({
                       style={{ position: "relative" }}
                     >
                       {isSampleImg ? (
-                        <ProceduralPanelArt panel={panel} style={comic.style} index={idx} />
+                        <SamplePanel panel={panel} style={comic.style} index={idx} />
                       ) : (
-                        <Image
-                          source={{ uri: absoluteApiUrl(panel.image_url) }}
+                        <AccountImage
+                          path={absoluteApiUrl(panel.image_url)}
                           style={{ width: "100%", aspectRatio: comic.style === "webtoon" ? 3 / 4 : 4 / 3, backgroundColor: mutedBg }}
                           resizeMode="contain"
                           accessibilityLabel={panel.caption}
@@ -1103,6 +1059,50 @@ export function ComicView({
               })}
             </View>
           )}
+          {/* Continuity Bible compact bar */}
+          {comic && !generating && (
+            <Pressable
+              onPress={() => setBibleExpanded((v) => !v)}
+              style={{
+                backgroundColor: mutedBg,
+                borderRadius: 12,
+                paddingHorizontal: 14,
+                paddingVertical: 10,
+                borderWidth: 1,
+                borderColor: isNight ? "#3A3832" : "#DED5C5",
+                gap: 8,
+              }}
+            >
+              <View className="flex-row flex-wrap items-center justify-between gap-2">
+                <View className="flex-row items-center gap-2">
+                  <SparkleIcon size={13} color={colors.gold} />
+                  <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: ink, letterSpacing: 0.7 }}>
+                    Characters & style
+                  </Text>
+                </View>
+                <View className="flex-row items-center gap-1.5">
+                  {comic.continuity_bible.entities.map((ent) => (
+                    <View
+                      key={ent.name}
+                      className="flex-row items-center gap-1"
+                      style={{ backgroundColor: cardBg, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 }}
+                    >
+                      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: ent.palette_hex }} />
+                      <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: ink }}>
+                        {ent.name}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+              {bibleExpanded && (
+                <Text style={{ fontFamily: sansFont, fontSize: 12, color: muted }}>
+                  {comic.continuity_bible.summary}
+                </Text>
+              )}
+            </Pressable>
+          )}
+
         </View>
       </ScrollView>
 
@@ -1199,10 +1199,10 @@ export function ComicView({
             }}
           >
             {isSampleImg ? (
-              <ProceduralPanelArt panel={zPanel} style={comic.style} index={zoomPanelIndex} />
+              <SamplePanel panel={zPanel} style={comic.style} index={zoomPanelIndex} />
             ) : (
-              <Image
-                source={{ uri: absoluteApiUrl(zPanel.image_url) }}
+              <AccountImage
+                path={absoluteApiUrl(zPanel.image_url)}
                 style={{ width: "100%", aspectRatio: comic.style === "webtoon" ? 3 / 4 : 4 / 3, backgroundColor: mutedBg }}
                 resizeMode="contain"
                 accessibilityLabel={zCaption}

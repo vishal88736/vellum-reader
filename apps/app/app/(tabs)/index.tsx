@@ -1,55 +1,26 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { AccountBar } from "@/components/AccountGate";
+import { Art, ForestHero, cream, featureArt, storyArt } from "@/components/Forest";
+import { storyDocuments } from "@/lib/stories";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocumentSummary } from "@akshara/schema";
 import { colors } from "@akshara/tokens";
 import * as DocumentPicker from "expo-document-picker";
-import { useRouter } from "expo-router";
-import {
-  Image,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { useRouter, useLocalSearchParams } from "expo-router";
+import { Share, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import {
-  ArrowRightIcon,
-  BookmarkIcon,
-  ComicPanelsIcon,
-  ExpandIcon,
-  GlobeIcon,
-  HeadphonesIcon,
-  UploadIcon,
-} from "@/components/Icons";
-import {
-  AksharaBrand,
-  BotanicalSprig,
-  DynamicBookCover,
-  STORYBOOK_ASSETS,
-  paperBlendStyle,
-  sansFont,
-  serifFont,
-} from "@/components/StorybookArt";
-import {
-  SAMPLE_DOCUMENTS,
-  fetchBookForOffline,
-  fetchDocuments,
-  uploadDocumentFile,
-} from "@/lib/api";
+import { ArrowRightIcon } from "@/components/Icons";
+import { AksharaBrand, BotanicalSprig, DynamicBookCover, sansFont, serifFont } from "@/components/StorybookArt";
+import { SAMPLE_DOCUMENTS, fetchBookForOffline, fetchDocuments, uploadDocumentFile } from "@/lib/api";
 import { monitorUpload } from "@/lib/ingestion";
 import { useAksharaStore, type ReaderMode } from "@/lib/store";
-import {
-  downloadDocumentForOffline,
-  getStorageQuotaSnapshot,
-  removeOfflineDocument,
-} from "@/services/offlineCache";
+import { downloadDocumentForOffline, getStorageQuotaSnapshot, removeOfflineDocument } from "@/services/offlineCache";
 
 export default function HomeScreen() {
-  const { width } = useWindowDimensions();
+  const { width: screenWidth } = useWindowDimensions();
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => setHydrated(true), []);
-  const isWide = hydrated && width >= 768;
+  const width = hydrated ? screenWidth : 390;
+  const isWide = width >= 768;
   const router = useRouter();
 
   const documents = useAksharaStore((s) => s.documents);
@@ -93,11 +64,11 @@ export default function HomeScreen() {
 
   const primaryDoc = shelfDocs[0] ?? SAMPLE_DOCUMENTS[0]!;
 
-  const openDocument = (doc: DocumentSummary, mode: ReaderMode = "read") => {
+  const openDocument = (doc: DocumentSummary, mode: ReaderMode = "read", tool = "") => {
     setActiveDocId(doc.id);
     setReaderMode(mode);
     recordActivity("read", { docTitle: doc.title });
-    router.push(`/doc/${doc.id}?mode=${mode}`);
+    router.push(`/doc/${doc.id}?mode=${mode}&tool=${tool}`);
   };
 
   const toggleOfflinePack = async (doc: DocumentSummary) => {
@@ -167,191 +138,49 @@ export default function HomeScreen() {
   };
 
   const features = [
-    {
-      id: "zoom",
-      title: "Zoom & Read",
-      desc: "Focus on the details with clear, single-column reflow reading.",
-      onPress: () => openDocument(primaryDoc, "read"),
-      visual: (
-        <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: colors.sageWash, alignItems: "center", justifyContent: "center", borderWidth: 1.5, borderColor: "#B7D0B5" }}>
-          <ExpandIcon size={26} color={colors.forest} strokeWidth={2} />
-        </View>
-      ),
-    },
-    {
-      id: "translate",
-      title: "Translate",
-      desc: "Read in 23 Indian languages with natural inline translations.",
-      onPress: () => openDocument(primaryDoc, "read"),
-      visual: (
-        <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: "#FBF1D4", alignItems: "center", justifyContent: "center", borderWidth: 1.5, borderColor: "#E5C97B" }}>
-          <GlobeIcon size={26} color={colors.espresso} strokeWidth={2} />
-        </View>
-      ),
-    },
-    {
-      id: "akshu",
-      title: "Ask Akshu",
-      desc: "Get grounded answers, symbol decoding, and reading help.",
-      onPress: () => openDocument(primaryDoc, "read"),
-      visual: (
-        <Image
-          source={STORYBOOK_ASSETS.akshuBear}
-          style={[{ width: 72, height: 72, borderRadius: 36 }, paperBlendStyle as object]}
-          resizeMode="contain"
-        />
-      ),
-    },
-    {
-      id: "podcast",
-      title: "Podcast",
-      desc: "Listen to narrated chapters and two-host audio discussions.",
-      onPress: () => openDocument(primaryDoc, "listen"),
-      visual: (
-        <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: colors.sageWash, alignItems: "center", justifyContent: "center", borderWidth: 1.5, borderColor: "#B7D0B5" }}>
-          <HeadphonesIcon size={26} color={colors.forest} strokeWidth={2} />
-        </View>
-      ),
-    },
-    {
-      id: "comic",
-      title: "Comic",
-      desc: "Follow chapters as illustrated panels with translatable bubbles.",
-      onPress: () => openDocument(primaryDoc, "comic"),
-      visual: (
-        <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: "#F6E7DC", alignItems: "center", justifyContent: "center", borderWidth: 1.5, borderColor: "#E4C1AD" }}>
-          <ComicPanelsIcon size={26} color={colors.terracotta} strokeWidth={2} />
-        </View>
-      ),
-    },
-    {
-      id: "marks",
-      title: "Marks & Recall",
-      desc: "Collect highlights, notes, and vocabulary with spaced review.",
-      onPress: () => router.navigate("/vault"),
-      visual: (
-        <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: "#F3EEDB", alignItems: "center", justifyContent: "center", borderWidth: 1.5, borderColor: "#D6C9A5" }}>
-          <BookmarkIcon size={25} color={colors.forest} strokeWidth={2} />
-        </View>
-      ),
-    },
-  ];
-
+    [
+      "Zoom & Read",
+      "Focus on the details with clear, flexible reading.",
+      () => openDocument(primaryDoc, "read", "zoom"),
+    ],
+    [
+      "Translate",
+      "Read in your language with natural, accurate translations.",
+      () => openDocument(primaryDoc, "read", "translate"),
+    ],
+    [
+      "Ask Akshu",
+      "Get clear answers, explanations, and reading help from Akshu.",
+      () => openDocument(primaryDoc, "read", "ask"),
+    ],
+    ["Podcast", "Listen to books and stories anytime, anywhere.", () => openDocument(primaryDoc, "listen")],
+    ["Comic", "Turn stories into beautiful, easy-to-follow comics.", () => openDocument(primaryDoc, "comic")],
+    [
+      "Simulations",
+      "Explore key ideas with interactive, hands-on simulations.",
+      () => openDocument(SAMPLE_DOCUMENTS[0]!, "read", "simulate"),
+    ],
+  ] as const;
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const offsets = useRef<Record<string, number>>({});
+  const { section, visit } = useLocalSearchParams<{ section?: string; visit?: string }>();
+  useEffect(() => {
+    if (section) scroll.current?.scrollTo({ y: offsets.current[section] ?? 0 });
+  }, [section, visit]);
+  const inner = Math.min(width - (isWide ? 80 : 40), 1080);
+  const [invite, setInvite] = useState(false);
+  const invitation =
+    "Join me for an Akshara reading club! Let’s read “The Midnight Post” and share the moment that made us smile.";
   return (
-    <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: colors.parchment }}>
-      <ScrollView contentContainerStyle={{ paddingBottom: isWide ? 0 : 96 }}>
-        {/* === HERO MEADOW BANNER (Exact Storybook Forest Layout) === */}
-        <View
-          style={{
-            width: "100%",
-            minHeight: isWide ? 520 : 380,
-            backgroundColor: colors.parchment,
-            position: "relative",
-            overflow: "hidden",
-            alignItems: "center",
-            borderBottomWidth: 1,
-            borderBottomColor: "#E5DEC9",
-          }}
-        >
-          <Image
-            source={STORYBOOK_ASSETS.heroMeadow}
-            style={{
-              position: "absolute",
-              left: 0,
-              right: 0,
-              bottom: 0,
-              width: "100%",
-              height: isWide ? "100%" : 290,
-            }}
-            resizeMode="cover"
-          />
-
-          {/* Smooth vertical fade so the forest trees and lanterns melt cleanly into cream (zero hard seam) */}
-          <View
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              top: 0,
-              left: 0,
-              right: 0,
-              height: isWide ? "66%" : "72%",
-              ...(Platform.OS === "web"
-                ? ({
-                    backgroundImage:
-                      "linear-gradient(to bottom, rgba(250,246,238,0.88) 0%, rgba(250,246,238,0.52) 48%, rgba(250,246,238,0) 100%)",
-                  } as Record<string, unknown>)
-                : { backgroundColor: "rgba(250, 246, 238, 0.45)" }),
-            }}
-          />
-
-          <View
-            style={{
-              width: "100%",
-              maxWidth: 880,
-              paddingTop: isWide ? 48 : 26,
-              paddingHorizontal: 20,
-              paddingBottom: isWide ? 190 : 185,
-              alignItems: "center",
-              gap: isWide ? 14 : 10,
-            }}
-          >
-            <AksharaBrand size={isWide ? "hero" : "md"} />
-
-            <Text
-              style={{
-                fontFamily: serifFont,
-                fontSize: isWide ? 24 : 18,
-                color: colors.espresso,
-                textAlign: "center",
-              }}
-            >
-              Where every page feels like home.
-            </Text>
-
-            <View className="flex-row flex-wrap items-center justify-center gap-3" style={{ marginTop: 8 }}>
-              <Pressable
-                onPress={() => openDocument(primaryDoc, "read")}
-                accessibilityRole="button"
-                accessibilityLabel="Start Reading"
-                className="flex-row items-center gap-2"
-                style={{
-                  backgroundColor: colors.forest,
-                  paddingHorizontal: isWide ? 26 : 20,
-                  paddingVertical: isWide ? 13 : 11,
-                  borderRadius: 999,
-                  borderWidth: 1.5,
-                  borderColor: colors.forestDark,
-                }}
-              >
-                <Text style={{ fontFamily: sansFont, fontSize: isWide ? 15 : 14, fontWeight: "700", color: "#FFFDF8" }}>
-                  Start Reading
-                </Text>
-                <ArrowRightIcon size={16} color="#FFFDF8" />
-              </Pressable>
-
-              <Pressable
-                onPress={() => void handleUpload()}
-                accessibilityRole="button"
-                accessibilityLabel="Upload PDF"
-                className="flex-row items-center gap-2"
-                style={{
-                  backgroundColor: "rgba(255, 253, 248, 0.94)",
-                  paddingHorizontal: isWide ? 24 : 18,
-                  paddingVertical: isWide ? 13 : 11,
-                  borderRadius: 999,
-                  borderWidth: 1.5,
-                  borderColor: colors.forest,
-                }}
-              >
-                <UploadIcon size={16} color={colors.forest} />
-                <Text style={{ fontFamily: sansFont, fontSize: isWide ? 15 : 14, fontWeight: "700", color: colors.espresso }}>
-                  Upload PDF
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-
+    <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: cream }}>
+      <ScrollView ref={scroll} contentContainerStyle={{ paddingBottom: isWide ? 0 : 96 }}>
+        <AccountBar />
+        <ForestHero
+          width={width}
+          start={() => openDocument(primaryDoc)}
+          explore={() => router.navigate("/reader")}
+          upload={isWide ? undefined : handleUpload}
+        />
         {/* Active upload feedback if user uploads straight from Home */}
         {uploadJob.active && (
           <View style={{ paddingHorizontal: 20, paddingTop: 20, alignItems: "center" }}>
@@ -371,11 +200,24 @@ export default function HomeScreen() {
                 <Text style={{ fontFamily: serifFont, fontSize: 16, fontWeight: "700", color: colors.espresso }}>
                   {uploadJob.fileName}
                 </Text>
-                <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: uploadJob.stage === "failed" ? colors.terracotta : colors.forest }}>
+                <Text
+                  style={{
+                    fontFamily: sansFont,
+                    fontSize: 12,
+                    fontWeight: "700",
+                    color: uploadJob.stage === "failed" ? colors.terracotta : colors.forest,
+                  }}
+                >
                   {uploadJob.stage === "failed" ? "Failed" : `${uploadJob.progressPercent}%`}
                 </Text>
               </View>
-              <Text style={{ fontFamily: sansFont, fontSize: 12.5, color: uploadJob.error ? colors.terracotta : colors.mutedInk }}>
+              <Text
+                style={{
+                  fontFamily: sansFont,
+                  fontSize: 12.5,
+                  color: uploadJob.error ? colors.terracotta : colors.mutedInk,
+                }}
+              >
                 {uploadJob.error || `Preparing your book (${uploadJob.stage.replace(/_/g, " ")})…`}
               </Text>
               <View style={{ height: 6, borderRadius: 999, backgroundColor: colors.cardBg, overflow: "hidden" }}>
@@ -390,7 +232,9 @@ export default function HomeScreen() {
               </View>
               {uploadJob.stage === "failed" && (
                 <Pressable onPress={resetUploadJob} style={{ alignSelf: "flex-end" }}>
-                  <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.forest }}>Dismiss</Text>
+                  <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.forest }}>
+                    Dismiss
+                  </Text>
                 </Pressable>
               )}
             </View>
@@ -398,14 +242,17 @@ export default function HomeScreen() {
         )}
 
         {/* === ONE BOOK, MANY WAYS TO READ === */}
-        <View style={{ paddingHorizontal: isWide ? 40 : 20, paddingVertical: isWide ? 44 : 28, alignItems: "center" }}>
+        <View
+          onLayout={(e) => (offsets.current.about = e.nativeEvent.layout.y)}
+          style={{ paddingHorizontal: isWide ? 40 : 20, paddingVertical: isWide ? 44 : 28, alignItems: "center" }}
+        >
           <View style={{ width: "100%", maxWidth: 1080, gap: isWide ? 28 : 20 }}>
             <View className="flex-row items-center justify-center gap-2.5">
               <BotanicalSprig size={20} flip />
               <Text
                 style={{
                   fontFamily: serifFont,
-                  fontSize: isWide ? 32 : 24,
+                  fontSize: isWide ? 36 : Math.min(width * 0.052, 24),
                   fontWeight: "700",
                   color: colors.espresso,
                   textAlign: "center",
@@ -424,45 +271,47 @@ export default function HomeScreen() {
                 rowGap: 20,
               }}
             >
-              {features.map((feat) => (
+              {features.map(([title, desc, onPress], index) => (
                 <Pressable
-                  key={feat.id}
-                  onPress={feat.onPress}
+                  key={title}
+                  onPress={onPress}
                   accessibilityRole="button"
                   style={{
-                    width: isWide ? "31.5%" : "48%",
-                    backgroundColor: colors.surface,
-                    borderRadius: 18,
-                    borderWidth: 1,
-                    borderColor: "#E6DEC9",
-                    paddingHorizontal: 14,
-                    paddingVertical: 18,
+                    width: isWide ? "33.33%" : "50%",
+                    borderLeftWidth: index % (isWide ? 3 : 2) ? 1 : 0,
+                    borderColor: "#e5ddcb",
+                    paddingHorizontal: 8,
                     alignItems: "center",
                     gap: 8,
                   }}
                 >
-                  {feat.visual}
+                  <Art
+                    sheet="stories"
+                    rect={featureArt[index]!}
+                    width={Math.min((inner / (isWide ? 3 : 2)) * 0.78, 220)}
+                    height={Math.min((inner / (isWide ? 3 : 2)) * 0.34, 96)}
+                  />
                   <Text
                     style={{
                       fontFamily: serifFont,
-                      fontSize: isWide ? 20 : 16.5,
+                      fontSize: isWide ? 26 : 18,
                       fontWeight: "700",
                       color: colors.espresso,
                       textAlign: "center",
                     }}
                   >
-                    {feat.title}
+                    {title}
                   </Text>
                   <Text
                     style={{
-                      fontFamily: sansFont,
-                      fontSize: isWide ? 13 : 11.5,
-                      lineHeight: isWide ? 18 : 16,
-                      color: colors.mutedInk,
+                      fontFamily: serifFont,
+                      fontSize: isWide ? 18 : 14,
+                      lineHeight: isWide ? 21 : 17,
+                      color: colors.espresso,
                       textAlign: "center",
                     }}
                   >
-                    {feat.desc}
+                    {desc}
                   </Text>
                 </Pressable>
               ))}
@@ -473,9 +322,9 @@ export default function HomeScreen() {
         {/* === EXPLORE THE LIBRARY (100% Dynamic book-wise hardcover covers) === */}
         <View
           style={{
-            backgroundColor: "#F6F1E5",
+            backgroundColor: cream,
+            borderTopColor: "#abae78",
             borderTopWidth: 1,
-            borderTopColor: "#E5DEC9",
             paddingHorizontal: isWide ? 40 : 20,
             paddingVertical: isWide ? 40 : 28,
             alignItems: "center",
@@ -511,18 +360,18 @@ export default function HomeScreen() {
                 gap: isWide ? 22 : 14,
               }}
             >
-              {shelfDocs.slice(0, isWide ? 5 : 4).map((doc) => {
+              {shelfDocs.slice(0, isWide ? 5 : 2).map((doc) => {
                 const persisted = progressByDoc[doc.id];
                 const pct = Math.round(Math.max(0, Math.min(1, persisted?.ratio ?? doc.progress ?? 0)) * 100);
                 const cached = offlineDocIds.includes(doc.id);
-                const coverW = isWide ? 164 : Math.floor((width - 54) / 2);
+                const coverW = Math.floor((inner - (isWide ? 88 : 14)) / (isWide ? 5 : 2));
                 const coverH = Math.round(coverW * 1.32);
 
                 return (
                   <Pressable
                     key={doc.id}
                     onPress={() => openDocument(doc, "read")}
-                    accessibilityRole="button"
+                    accessibilityRole="link"
                     accessibilityLabel={`Open ${doc.title}`}
                     style={{ width: coverW, gap: 8 }}
                   >
@@ -535,17 +384,37 @@ export default function HomeScreen() {
                       onBookmarkPress={() => void toggleOfflinePack(doc)}
                     />
                     <View style={{ gap: 2 }}>
-                      <Text numberOfLines={1} style={{ fontFamily: serifFont, fontSize: 14.5, fontWeight: "700", color: colors.espresso }}>
+                      <Text
+                        numberOfLines={1}
+                        style={{ fontFamily: serifFont, fontSize: 14.5, fontWeight: "700", color: colors.espresso }}
+                      >
                         {doc.title}
                       </Text>
                       <Text numberOfLines={1} style={{ fontFamily: sansFont, fontSize: 11.5, color: colors.mutedInk }}>
                         {doc.author}
                       </Text>
                       <View className="flex-row items-center gap-2" style={{ marginTop: 3 }}>
-                        <View style={{ flex: 1, height: 5, borderRadius: 999, backgroundColor: "#E0D8C5", overflow: "hidden" }}>
-                          <View style={{ width: `${pct}%`, height: "100%", backgroundColor: colors.forest, borderRadius: 999 }} />
+                        <View
+                          style={{
+                            flex: 1,
+                            height: 5,
+                            borderRadius: 999,
+                            backgroundColor: "#E0D8C5",
+                            overflow: "hidden",
+                          }}
+                        >
+                          <View
+                            style={{
+                              width: `${pct}%`,
+                              height: "100%",
+                              backgroundColor: colors.forest,
+                              borderRadius: 999,
+                            }}
+                          />
                         </View>
-                        <Text style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "700", color: colors.mutedInk }}>
+                        <Text
+                          style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "700", color: colors.mutedInk }}
+                        >
                           {pct}%
                         </Text>
                       </View>
@@ -557,6 +426,73 @@ export default function HomeScreen() {
           </View>
         </View>
 
+        <View
+          onLayout={(e) => (offsets.current.stories = e.nativeEvent.layout.y)}
+          style={{
+            alignSelf: "center",
+            width: inner,
+            borderTopWidth: 1,
+            borderColor: "#abae78",
+            paddingVertical: 22,
+            gap: 16,
+          }}
+        >
+          <Text style={{ fontFamily: serifFont, fontWeight: "700", fontSize: 30, color: colors.espresso }}>
+            Short Stories ❧
+          </Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 16 }}>
+            {storyDocuments.map((doc, i) => (
+              <Pressable accessibilityRole="button" key={doc.id} onPress={() => openDocument(doc)} style={{ gap: 6 }}>
+                <View style={{ borderRadius: 18, overflow: "hidden" }}>
+                  <Art sheet="stories" rect={storyArt[i]!} width={isWide ? (inner - 32) / 3 : inner * 0.76} />
+                </View>
+                <Text style={{ color: colors.forest, fontFamily: sansFont }}>1 min read</Text>
+                <Text style={{ fontFamily: serifFont, fontSize: 20, fontWeight: "700", color: colors.espresso }}>
+                  {doc.title}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+        <View
+          onLayout={(e) => (offsets.current.clubs = e.nativeEvent.layout.y)}
+          style={{
+            alignSelf: "center",
+            width: inner,
+            backgroundColor: "#faf4db",
+            borderRadius: 20,
+            overflow: "hidden",
+            marginBottom: 22,
+            alignItems: "center",
+            flexDirection: isWide ? "row" : "column",
+          }}
+        >
+          <View style={{ padding: 20, gap: 8, flex: isWide ? 1 : undefined }}>
+            <Text style={{ fontFamily: serifFont, fontSize: 26, fontWeight: "700", color: colors.espresso }}>
+              Join a Reading Club
+            </Text>
+            <Text selectable style={{ fontFamily: serifFont, fontSize: 18, color: colors.ink }}>
+              {invite ? invitation : "Invite friends to read a story together."}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setInvite(true);
+                void Share.share({ message: invitation }).catch(() => undefined);
+              }}
+              style={{
+                backgroundColor: colors.forest,
+                borderRadius: 40,
+                paddingVertical: 11,
+                paddingHorizontal: 22,
+                alignSelf: "flex-start",
+              }}
+            >
+              <Text style={{ color: "white", fontWeight: "600" }}>Share invitation →</Text>
+            </Pressable>
+          </View>
+          <Art sheet="stories" rect={[376, 1517, 494, 179]} width={isWide ? inner * 0.56 : inner} />
+        </View>
         {/* === DEEP FOREST FOOTER === */}
         {isWide && (
           <View
@@ -576,7 +512,9 @@ export default function HomeScreen() {
               </View>
               <View className="flex-row items-center gap-6">
                 <Pressable onPress={() => router.navigate("/reader")}>
-                  <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "600", color: "#FFFDF8" }}>Library</Text>
+                  <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "600", color: "#FFFDF8" }}>
+                    Library
+                  </Text>
                 </Pressable>
                 <Pressable onPress={() => router.navigate("/audio")}>
                   <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "600", color: "#FFFDF8" }}>Audio</Text>

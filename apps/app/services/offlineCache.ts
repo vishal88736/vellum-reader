@@ -1,3 +1,4 @@
+import { namespace } from "@/lib/account";
 import { useEffect, useState } from "react";
 import type { ContentBlock, DocumentSummary } from "@akshara/schema";
 import { Platform } from "react-native";
@@ -35,7 +36,7 @@ function estimateBytes(blocks: ContentBlock[], mediaUrls: string[]): number {
 function readWebPacks(): OfflinePackMeta[] {
   if (Platform.OS === "web" && typeof window !== "undefined") {
     try {
-      const raw = window.localStorage.getItem(WEB_INDEX_KEY);
+      const raw = window.localStorage.getItem(namespace() + WEB_INDEX_KEY);
       if (raw) return JSON.parse(raw) as OfflinePackMeta[];
     } catch {
       // ignore storage errors
@@ -49,7 +50,7 @@ function writeWebPacks(packs: OfflinePackMeta[]): void {
   for (const p of packs) memoryPacks.set(p.documentId, p);
   if (Platform.OS === "web" && typeof window !== "undefined") {
     try {
-      window.localStorage.setItem(WEB_INDEX_KEY, JSON.stringify(packs));
+      window.localStorage.setItem(namespace() + WEB_INDEX_KEY, JSON.stringify(packs));
     } catch {
       // ignore quota exceeded
     }
@@ -67,7 +68,7 @@ async function persistNativeSqlite(documentId: string, blocks: ContentBlock[]): 
         runAsync: (sql: string, params: unknown[]) => Promise<void>;
       }>;
     };
-    const db = await SQLite.openDatabaseAsync("akshara_offline.db");
+    const db = await SQLite.openDatabaseAsync(namespace() + "akshara_offline.db");
     await db.execAsync(
       "CREATE TABLE IF NOT EXISTS offline_blocks (document_id TEXT PRIMARY KEY, blocks_json TEXT NOT NULL, updated_at TEXT NOT NULL);",
     );
@@ -89,7 +90,7 @@ async function loadNativeSqlite(documentId: string): Promise<ContentBlock[] | nu
         getFirstAsync: (sql: string, params: unknown[]) => Promise<{ blocks_json?: string } | null>;
       }>;
     };
-    const db = await SQLite.openDatabaseAsync("akshara_offline.db");
+    const db = await SQLite.openDatabaseAsync(namespace() + "akshara_offline.db");
     const row = await db.getFirstAsync(
       "SELECT blocks_json FROM offline_blocks WHERE document_id = ?;",
       [documentId],
@@ -110,7 +111,7 @@ async function cacheNativeMediaFiles(documentId: string, mediaUrls: string[]): P
       makeDirectoryAsync: (uri: string, opts?: { intermediates?: boolean }) => Promise<void>;
       downloadAsync: (url: string, dest: string) => Promise<{ uri: string }>;
     };
-    const baseDir = `${FileSystem.documentDirectory ?? ""}akshara_commute/${documentId}/`;
+    const baseDir = `${FileSystem.documentDirectory ?? ""}akshara_commute/${namespace()}${documentId}/`;
     await FileSystem.makeDirectoryAsync(baseDir, { intermediates: true });
     for (let i = 0; i < mediaUrls.length; i += 1) {
       const url = mediaUrls[i]!;
@@ -133,7 +134,7 @@ export async function downloadDocumentForOffline(
   memoryBlocks.set(doc.id, blocks);
   if (Platform.OS === "web" && typeof window !== "undefined") {
     try {
-      window.localStorage.setItem(`${WEB_BLOCKS_PREFIX}${doc.id}`, JSON.stringify(blocks));
+      window.localStorage.setItem(`${namespace()}${WEB_BLOCKS_PREFIX}${doc.id}`, JSON.stringify(blocks));
     } catch {
       // ignore quota exceeded
     }
@@ -162,7 +163,7 @@ export async function getOfflineBlocks(documentId: string): Promise<ContentBlock
 
   if (Platform.OS === "web" && typeof window !== "undefined") {
     try {
-      const raw = window.localStorage.getItem(`${WEB_BLOCKS_PREFIX}${documentId}`);
+      const raw = window.localStorage.getItem(`${namespace()}${WEB_BLOCKS_PREFIX}${documentId}`);
       if (raw) {
         const parsed = JSON.parse(raw) as ContentBlock[];
         memoryBlocks.set(documentId, parsed);
@@ -179,7 +180,7 @@ export async function removeOfflineDocument(documentId: string): Promise<void> {
   memoryBlocks.delete(documentId);
   if (Platform.OS === "web" && typeof window !== "undefined") {
     try {
-      window.localStorage.removeItem(`${WEB_BLOCKS_PREFIX}${documentId}`);
+      window.localStorage.removeItem(`${namespace()}${WEB_BLOCKS_PREFIX}${documentId}`);
     } catch {
       // ignore
     }
@@ -191,7 +192,7 @@ export async function removeOfflineDocument(documentId: string): Promise<void> {
         deleteAsync: (uri: string, opts?: { idempotent?: boolean }) => Promise<void>;
       };
       await FileSystem.deleteAsync(
-        `${FileSystem.documentDirectory ?? ""}akshara_commute/${documentId}/`,
+        `${FileSystem.documentDirectory ?? ""}akshara_commute/${namespace()}${documentId}/`,
         { idempotent: true },
       );
     } catch {

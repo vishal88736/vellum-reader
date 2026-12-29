@@ -1,3 +1,5 @@
+import { apiFetch, apiRoot, clientId } from "./account";
+import {storyDocuments,storyBlocks} from "./stories";
 import sampleBlocks from "../../api/services/sample_blocks.json";
 import {
   AskAkshuResponseSchema,
@@ -10,6 +12,7 @@ import {
   DocumentStatusResponseSchema,
   PagePreviewResponseSchema,
   ProviderHealthResponseSchema,
+  SimulateBlockResponseSchema,
   TranscribeResponseSchema,
   TranslateBlockResponseSchema,
   UploadDocumentResponseSchema,
@@ -26,6 +29,7 @@ import {
   type DocumentSummary,
   type PagePreviewResponse,
   type ProviderHealthResponse,
+  type SimulateBlockResponse,
   type TranscribeResponse,
   type TranslateBlockResponse,
   type UploadDocumentResponse,
@@ -33,9 +37,7 @@ import {
 import { colors } from "@akshara/tokens";
 import { toTranslateBcp47 } from "@/lib/languages";
 
-export const API_BASE_URL = (
-  process.env.EXPO_PUBLIC_API_URL || "http://localhost:8000"
-).replace(/\/$/, "");
+export const API_BASE_URL = apiRoot;
 
 export function absoluteApiUrl(path: string): string {
   if (path.startsWith("http://") || path.startsWith("https://")) return path;
@@ -55,7 +57,7 @@ export const SAMPLE_DOCUMENTS: DocumentSummary[] = [
     cover_color: colors.teal,
     created_at: "2026-12-20T09:00:00Z",
     stage: "ready",
-    progress: 0.32,
+    progress: clientId ? 0 : 0.32,
     current_chapter: 0,
     current_page: 1,
     total_chapters: 1,
@@ -72,16 +74,17 @@ export const SAMPLE_DOCUMENTS: DocumentSummary[] = [
     cover_color: colors.terracotta,
     created_at: "2026-12-18T14:30:00Z",
     stage: "ready",
-    progress: 0.6,
+    progress: clientId ? 0 : 0.6,
     current_chapter: 0,
     current_page: 1,
     total_chapters: 1,
     total_blocks: 5,
   },
+  ...storyDocuments,
 ];
 
 export const SAMPLE_BLOCKS: Record<string, ContentBlock[]> = Object.fromEntries(
-  Object.entries(sampleBlocks).map(([id, blocks]) => [id, ContentBlockSchema.array().parse(blocks)]),
+  Object.entries({...sampleBlocks,...storyBlocks}).map(([id, blocks]) => [id, ContentBlockSchema.array().parse(blocks)]),
 );
 
 const OFFLINE_WORD_TRANSLATIONS: Record<string, Record<string, string>> = {
@@ -126,7 +129,7 @@ const OFFLINE_WORD_TRANSLATIONS: Record<string, Record<string, string>> = {
 
 export async function fetchDocuments(): Promise<DocumentSummary[]> {
   try {
-    const resp = await fetch(`${API_BASE_URL}/v1/documents`);
+    const resp = await apiFetch(`${API_BASE_URL}/v1/documents`);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const parsed = DocumentListResponseSchema.parse(await resp.json());
     return parsed.items;
@@ -151,7 +154,7 @@ export async function uploadDocumentFile(params: {
       type: params.mimeType || "application/octet-stream",
     } as unknown as Blob);
   }
-  const resp = await fetch(`${API_BASE_URL}/v1/documents/upload`, {
+  const resp = await apiFetch(`${API_BASE_URL}/v1/documents/upload`, {
     method: "POST",
     body: form,
   });
@@ -163,7 +166,7 @@ export async function uploadDocumentFile(params: {
 }
 
 export async function fetchDocumentStatus(documentId: string): Promise<DocumentStatusResponse> {
-  const resp = await fetch(`${API_BASE_URL}/v1/documents/${documentId}/status`);
+  const resp = await apiFetch(`${API_BASE_URL}/v1/documents/${documentId}/status`);
   if (!resp.ok) throw new Error(`Status check failed (HTTP ${resp.status})`);
   return DocumentStatusResponseSchema.parse(await resp.json());
 }
@@ -181,7 +184,7 @@ export async function fetchDocumentBlocks(
   let currentPage = page;
   let totalPages = page;
   do {
-    const resp = await fetch(
+    const resp = await apiFetch(
       `${API_BASE_URL}/v1/documents/${documentId}/blocks?chapter=${chapter}&page=${currentPage}&page_size=${pageSize}`,
     );
     if (!resp.ok) throw new Error(`Failed to fetch blocks (HTTP ${resp.status})`);
@@ -226,7 +229,7 @@ export async function fetchPagePreview(
     };
   }
 
-  const resp = await fetch(`${API_BASE_URL}/v1/documents/${documentId}/page/${pageNumber}`);
+  const resp = await apiFetch(`${API_BASE_URL}/v1/documents/${documentId}/page/${pageNumber}`);
   if (!resp.ok) throw new Error(`Page preview unavailable (HTTP ${resp.status})`);
   return PagePreviewResponseSchema.parse(await resp.json());
 }
@@ -258,7 +261,7 @@ export async function translateBlockSelection(params: {
             target_language: tgtNorm,
             source_language: srcNorm,
           };
-    const resp = await fetch(
+    const resp = await apiFetch(
       `${API_BASE_URL}/v1/documents/${params.documentId}/translate-block`,
       {
         method: "POST",
@@ -415,7 +418,7 @@ export async function triggerComicGeneration(params: {
   targetLanguage: string;
   maxPanels?: number;
 }): Promise<ComicJobResponse> {
-  const resp = await fetch(
+  const resp = await apiFetch(
     `${API_BASE_URL}/v1/documents/${params.documentId}/chapters/${params.chapterIndex}/comic`,
     {
       method: "POST",
@@ -435,7 +438,7 @@ export async function fetchComicJob(
   documentId: string,
   chapterIndex: number,
 ): Promise<ComicJobResponse | null> {
-  const resp = await fetch(
+  const resp = await apiFetch(
     `${API_BASE_URL}/v1/documents/${documentId}/chapters/${chapterIndex}/comic`,
   );
   if (resp.status === 404) return null;
@@ -444,7 +447,7 @@ export async function fetchComicJob(
 }
 
 export async function fetchProviderHealth(): Promise<ProviderHealthResponse> {
-  const resp = await fetch(`${API_BASE_URL}/v1/health/providers`);
+  const resp = await apiFetch(`${API_BASE_URL}/v1/health/providers`);
   if (!resp.ok) throw new Error(`Provider health check failed (HTTP ${resp.status})`);
   return ProviderHealthResponseSchema.parse(await resp.json());
 }
@@ -453,12 +456,38 @@ export async function decodeFormulaBlock(
   documentId: string,
   blockId: string,
 ): Promise<BlockDecodeResponse> {
-  const resp = await fetch(
+  const resp = await apiFetch(
     `${API_BASE_URL}/v1/documents/${documentId}/blocks/${blockId}/decode`,
     { method: "POST" },
   );
   if (!resp.ok) throw new Error(`Formula decode failed (HTTP ${resp.status})`);
   return BlockDecodeResponseSchema.parse(await resp.json());
+}
+
+export async function simulateBlockDiagram(
+  documentId: string,
+  blockId: string,
+  language: string,
+): Promise<SimulateBlockResponse> {
+  const resp = await apiFetch(
+    `${API_BASE_URL}/v1/documents/${documentId}/blocks/${blockId}/simulate`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ language: toTranslateBcp47(language) }),
+    },
+  );
+  if (!resp.ok) {
+    let detail = "";
+    try {
+      const body = await resp.json();
+      if (typeof body?.detail === "string") detail = body.detail;
+    } catch {
+      // non-JSON proxy/gateway error
+    }
+    throw new Error(detail || `Simulation failed (HTTP ${resp.status})`);
+  }
+  return SimulateBlockResponseSchema.parse(await resp.json());
 }
 
 export async function transcribeDocumentAudio(
@@ -487,7 +516,7 @@ export async function transcribeDocumentAudio(
     form.append("language_hint", languageHint);
   }
 
-  const resp = await fetch(`${API_BASE_URL}/v1/documents/${documentId}/transcribe`, {
+  const resp = await apiFetch(`${API_BASE_URL}/v1/documents/${documentId}/transcribe`, {
     method: "POST",
     body: form,
   });
@@ -507,7 +536,7 @@ export async function generateChapterAudio(params: {
   signal?: AbortSignal;
   onProgress?: (job: ChapterAudioJobResponse) => void;
 }): Promise<ChapterAudioResponse> {
-  const postResp = await fetch(
+  const postResp = await apiFetch(
     `${API_BASE_URL}/v1/documents/${params.documentId}/chapters/${params.chapterIndex}/audio`,
     {
       signal: params.signal,
@@ -554,7 +583,7 @@ export async function generateChapterAudio(params: {
     await new Promise((resolve) => setTimeout(resolve, delayMs));
     delayMs = Math.min(1800, Math.round(delayMs * 1.35));
 
-    const pollResp = await fetch(
+    const pollResp = await apiFetch(
       `${API_BASE_URL}/v1/documents/${params.documentId}/chapters/${params.chapterIndex}/audio?${query}`,
       { signal: params.signal },
     );
@@ -596,7 +625,7 @@ export async function askAkshuQuestion(params: {
     typeof navigator !== "undefined" && navigator.onLine === false;
   if (!isBrowserOffline) {
     try {
-      const resp = await fetch(`${API_BASE_URL}/v1/documents/${params.documentId}/ask`, {
+      const resp = await apiFetch(`${API_BASE_URL}/v1/documents/${params.documentId}/ask`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

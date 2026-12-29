@@ -21,12 +21,15 @@ from schemas.document import (
     DocumentStatusResponse,
     PagePreviewBlock,
     PagePreviewResponse,
+    SimulateBlockRequest,
+    SimulateBlockResponse,
     SourceType,
     TranslateBlockRequest,
     TranslateBlockResponse,
     UploadDocumentResponse,
 )
 from services.ingest import DocumentIngestionPipeline
+from services.simulation import SimulationService
 from services.store import DocumentStore
 from services.voice import VoicePipelineService
 
@@ -59,11 +62,11 @@ def _infer_source_type(filename: str | None, content_type: str | None) -> Source
 
 
 def _get_store(request: Request) -> DocumentStore:
-    return request.app.state.document_store
+    return request.state.services.document_store
 
 
 def _get_pipeline(request: Request) -> DocumentIngestionPipeline:
-    return request.app.state.ingestion_pipeline
+    return request.state.services.ingestion_pipeline
 
 
 def _run_ingestion_job(
@@ -130,7 +133,7 @@ async def upload_document(
 
     store = _get_store(request)
     pipeline = _get_pipeline(request)
-    max_bytes = int(request.app.state.settings.max_upload_mb) * 1024 * 1024
+    max_bytes = int(request.state.services.settings.max_upload_mb) * 1024 * 1024
     document_id = f"doc_{uuid.uuid4().hex[:12]}"
 
     source_path: Path | None = None
@@ -148,7 +151,7 @@ async def upload_document(
         if len(content) > max_bytes:
             raise HTTPException(
                 status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                detail=f"File exceeds maximum allowed size of {request.app.state.settings.max_upload_mb} MB.",
+                detail=f"File exceeds maximum allowed size of {request.state.services.settings.max_upload_mb} MB.",
             )
 
         source_path = pipeline.document_dir(document_id) / f"source{ext}"
@@ -181,7 +184,7 @@ async def upload_document(
         stage="queued",
     )
 
-    await request.app.state.jobs.submit(background_tasks, "ingest", {"document_id": document_id, "language_hint": language_hint})
+    await request.state.services.jobs.submit(background_tasks, "ingest", {"document_id": document_id, "language_hint": language_hint})
 
     return UploadDocumentResponse(
         document_id=document_id,
@@ -199,7 +202,9 @@ async def list_documents(request: Request) -> DocumentListResponse:
 
 @router.get("/{document_id}/status", response_model=DocumentStatusResponse)
 async def get_document_status(request: Request, document_id: str) -> DocumentStatusResponse:
-    doc_status = _get_store(request).get_status(document_id)
+    store = _get_store(request)
+    store.ensure_sample(document_id)
+    doc_status = store.get_status(document_id)
     if doc_status is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
     return doc_status
@@ -214,6 +219,7 @@ async def get_document_blocks(
     page_size: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> BlocksPageResponse:
     store = _get_store(request)
+    store.ensure_sample(document_id)
     if store.get_document_summary(document_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
@@ -269,7 +275,7 @@ async def get_document_page_preview(
         _, width, height = pipeline.render_page_preview(
             document_id,
             page_num,
-            source_path=await run_in_threadpool(request.app.state.artifacts.restore, Path(source_path_str)),
+            source_path=await run_in_threadpool(request.state.services.artifacts.restore, Path(source_path_str)),
             source_type=source_type,
         )
     except IndexError as exc:
@@ -326,14 +332,14 @@ async def get_document_page_image(
         webp_path, _, _ = pipeline.render_page_preview(
             document_id,
             page_num,
-            source_path=await run_in_threadpool(request.app.state.artifacts.restore, Path(source_path_str)),
+            source_path=await run_in_threadpool(request.state.services.artifacts.restore, Path(source_path_str)),
             source_type=source_type,
         )
     except (IndexError, FileNotFoundError) as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
     return await run_in_threadpool(
-        request.app.state.artifacts.response,
+        request.state.services.artifacts.response,
         webp_path,
         media_type="image/webp",
         headers={"Cache-Control": "public, max-age=86400"},
@@ -352,11 +358,11 @@ async def get_document_figure(
 
     pipeline = _get_pipeline(request)
     fig_path = pipeline.storage_dir / "documents" / document_id / "figures" / safe_name
-    if not request.app.state.artifacts.available(fig_path):
+    if not request.state.services.artifacts.available(fig_path):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Figure not found.")
 
     return await run_in_threadpool(
-        request.app.state.artifacts.response,
+        request.state.services.artifacts.response,
         fig_path,
         media_type="image/webp",
         headers={"Cache-Control": "public, max-age=86400"},
@@ -412,17 +418,17 @@ async def translate_block(
     payload: TranslateBlockRequest,
 ) -> TranslateBlockResponse:
     store = _get_store(request)
+    store.ensure_sample(document_id)
     doc = store.get_document_summary(document_id)
-    sample_languages = {"sample_attention": "en", "sample_akshara_sanskrit": "sa"}
-    if doc is None and document_id not in sample_languages:
+    if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
-    block = store.get_block(document_id, payload.block_id) if doc else None
+    block = store.get_block(document_id, payload.block_id)
     source_text = (payload.selection or payload.text or (block.text if block else "")).strip()
     if not source_text:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Block text not found.")
 
-    detected = doc.detected_language if doc else sample_languages[document_id]
+    detected = doc.detected_language
     raw_src = (payload.source_language or detected or "en").strip()
     if raw_src.lower() == "und":
         raw_src = "en"
@@ -434,7 +440,7 @@ async def translate_block(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     src_lang = raw_src.lower().split("-")[0]
     tgt_lang = raw_tgt.lower().split("-")[0]
-    registry = request.app.state.provider_registry
+    registry = request.state.services.provider_registry
     is_live = registry.settings.akshara_provider_mode == "live"
     translator = registry.translator
     fallback_used = False
@@ -503,6 +509,7 @@ async def decode_block_formula(
     block_id: str,
 ) -> DecodeFormulaResponse:
     store = _get_store(request)
+    store.ensure_sample(document_id)
     if store.get_document_summary(document_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
@@ -518,10 +525,49 @@ async def decode_block_formula(
         after = [b for b in chapter_blocks[idx + 1 :] if b.type in {"paragraph", "quote", "heading"}][:2]
         surrounding = before + after
 
-    voice_pipeline: VoicePipelineService = request.app.state.voice_pipeline
+    voice_pipeline: VoicePipelineService = request.state.services.voice_pipeline
     return voice_pipeline.decode_formula(
         document_id=document_id,
         block_id=block_id,
         equation=target.text,
         surrounding_context=surrounding,
+    )
+
+
+@router.post("/{document_id}/blocks/{block_id}/simulate", response_model=SimulateBlockResponse)
+async def simulate_block_diagram(
+    request: Request,
+    document_id: str,
+    block_id: str,
+    payload: SimulateBlockRequest | None = None,
+) -> SimulateBlockResponse:
+    req = payload or SimulateBlockRequest()
+    try:
+        resolve_bcp47(req.language, TRANSLATE_BCP47, endpoint="Simulation")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    store = _get_store(request)
+    store.ensure_sample(document_id)
+    if store.get_document_summary(document_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+
+    target = store.get_block(document_id, block_id)
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Block not found.")
+
+    chapter_blocks, _ = store.get_blocks(document_id, chapter=target.chapter_index, offset=0, limit=200)
+    idx = next((i for i, b in enumerate(chapter_blocks) if b.block_id == block_id), None)
+    surrounding_text = ""
+    if idx is not None:
+        before = [b.text for b in chapter_blocks[:idx] if b.type in {"paragraph", "quote", "heading"}][-2:]
+        after = [b.text for b in chapter_blocks[idx + 1 :] if b.type in {"paragraph", "quote", "heading"}][:2]
+        surrounding_text = " ".join(before + after)
+
+    sim_service: SimulationService = request.state.services.simulation_service
+    return await sim_service.generate_simulation(
+        document_id=document_id,
+        block=target,
+        context_text=surrounding_text,
+        language=req.language,
     )

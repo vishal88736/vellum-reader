@@ -1,43 +1,25 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { UploadSheet, type UploadKind } from "@/components/UploadSheet";
+import { Spot, ShelfHero, cream } from "@/components/Forest";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocumentSummary } from "@akshara/schema";
 import { colors } from "@akshara/tokens";
 import * as DocumentPicker from "expo-document-picker";
-import { useRouter } from "expo-router";
-import {
-  Image,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { useRouter, useLocalSearchParams } from "expo-router";
+import { Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { ArrowRightIcon, PlusIcon, SearchIcon, UploadIcon } from "@/components/Icons";
+import { PlusIcon, SearchIcon, UploadIcon } from "@/components/Icons";
 import {
-  AksharaBrand,
   BotanicalSprig,
   DynamicBookCover,
-  STORYBOOK_ASSETS,
-  paperBlendStyle,
+
   resolveBookCoverTheme,
   sansFont,
   serifFont,
 } from "@/components/StorybookArt";
-import {
-  SAMPLE_DOCUMENTS,
-  fetchBookForOffline,
-  fetchDocuments,
-  uploadDocumentFile,
-} from "@/lib/api";
+import { SAMPLE_DOCUMENTS, fetchBookForOffline, fetchDocuments, uploadDocumentFile } from "@/lib/api";
 import { monitorUpload } from "@/lib/ingestion";
 import { useAksharaStore, type ReaderMode } from "@/lib/store";
-import {
-  downloadDocumentForOffline,
-  getStorageQuotaSnapshot,
-  removeOfflineDocument,
-} from "@/services/offlineCache";
+import { downloadDocumentForOffline, getStorageQuotaSnapshot, removeOfflineDocument } from "@/services/offlineCache";
 
 const STAGE_LABELS: Record<string, string> = {
   queued: "Uploading complete",
@@ -51,10 +33,11 @@ const STAGE_LABELS: Record<string, string> = {
 type ShelfFilter = "all" | "books" | "papers" | "classical" | "offline";
 
 export default function LibraryTabScreen() {
-  const { width } = useWindowDimensions();
+  const { width: screenWidth } = useWindowDimensions();
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => setHydrated(true), []);
-  const isWide = hydrated && width >= 768;
+  const width = hydrated ? screenWidth : 390;
+  const isWide = width >= 768;
   const router = useRouter();
 
   const documents = useAksharaStore((s) => s.documents);
@@ -71,8 +54,16 @@ export default function LibraryTabScreen() {
   const setOfflineDocIds = useAksharaStore((s) => s.setOfflineDocIds);
   const markDocOffline = useAksharaStore((s) => s.markDocOffline);
 
+  const searchInput = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const { search } = useLocalSearchParams<{ search?: string }>();
+  useEffect(() => {
+    if (search) searchInput.current?.focus();
+  }, [search]);
+  const [list, setList] = useState(false);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ShelfFilter>("all");
+  const [uploadKind, setUploadKind] = useState<UploadKind | null>(null);
   const [dragActive, setDragActive] = useState(false);
 
   const refreshLibrary = useCallback(async () => {
@@ -88,6 +79,7 @@ export default function LibraryTabScreen() {
 
   const startUpload = useCallback(
     async (asset: { uri: string; name: string; mimeType?: string; file?: File }) => {
+      setUploadKind(null);
       setUploadJob({
         active: true,
         documentId: null,
@@ -113,19 +105,16 @@ export default function LibraryTabScreen() {
         setUploadJob({
           stage: "failed",
           progressPercent: 0,
-          error:
-            err instanceof Error
-              ? err.message
-              : "Could not reach backend API to upload this file.",
+          error: err instanceof Error ? err.message : "Could not reach backend API to upload this file.",
         });
       }
     },
     [setUploadJob, upsertDocument],
   );
 
-  const handlePickDocument = async () => {
+  const handlePickDocument = async (kind: UploadKind) => {
     const result = await DocumentPicker.getDocumentAsync({
-      type: ["application/pdf", "application/epub+zip", "image/*"],
+      type: kind === "PDF" ? "application/pdf" : kind === "Book" ? "application/epub+zip" : "image/*",
       copyToCacheDirectory: true,
     });
     if (result.canceled || !result.assets[0]) return;
@@ -219,16 +208,27 @@ export default function LibraryTabScreen() {
       : {};
 
   const gridCols = isWide ? (width >= 1180 ? 5 : 4) : 2;
-  const maxInnerWidth = 1140;
-  const horizPad = isWide ? 36 : 16;
-  const gap = isWide ? 20 : 14;
+  const maxInnerWidth = 1332;
+  const horizPad = isWide ? 30 : 16;
+  const gap = isWide ? 36 : 16;
   const effectiveW = Math.min(width, maxInnerWidth + horizPad * 2) - horizPad * 2;
-  const coverW = Math.max(120, Math.floor((effectiveW - gap * (gridCols - 1)) / gridCols));
-  const coverH = Math.round(coverW * 1.32);
+  const coverW = list ? 74 : Math.max(100, Math.floor((effectiveW - gap * (gridCols - 1)) / gridCols));
+  const coverH = Math.round(coverW * 1.13);
 
   return (
-    <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: colors.parchment }}>
+    <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: cream }}>
+      <UploadSheet
+        kind={uploadKind}
+        pick={handlePickDocument}
+        select={(k) => {
+          setDragActive(false);
+          setUploadKind(k);
+        }}
+        dragging={dragActive}
+        dropProps={webDropProps}
+      />
       <ScrollView
+        ref={scroll}
         {...webDropProps}
         contentContainerStyle={{
           paddingHorizontal: horizPad,
@@ -238,113 +238,51 @@ export default function LibraryTabScreen() {
         }}
       >
         <View style={{ width: "100%", maxWidth: maxInnerWidth, gap: isWide ? 22 : 16 }}>
-          {/* === FOX READING WELCOME BANNER (Exact Storybook Library mockup) === */}
-          <View
-            style={{
-              width: "100%",
-              minHeight: isWide ? 186 : 148,
-              borderRadius: 20,
-              borderWidth: 1,
-              borderColor: "#E3DAC5",
-              backgroundColor: colors.surface,
-              overflow: "hidden",
-              position: "relative",
-              justifyContent: "center",
+          <ShelfHero
+            width={effectiveW}
+            start={() => openDocument(primaryDoc)}
+            explore={() => {
+              setFilter("all");
+              setQuery("");
+              scroll.current?.scrollTo({ y: isWide ? effectiveW * 0.19 : 220 });
             }}
-          >
-            <Image
-              source={STORYBOOK_ASSETS.libraryFoxBanner}
-              style={{
-                position: "absolute",
-                right: 0,
-                top: 0,
-                bottom: 0,
-                width: isWide ? "100%" : "115%",
-                height: "100%",
-                opacity: isWide ? 1 : 0.42,
-              }}
-              resizeMode="cover"
-            />
-            <View
-              style={{
-                paddingHorizontal: isWide ? 32 : 18,
-                paddingVertical: 18,
-                maxWidth: isWide ? 470 : "100%",
-                gap: 8,
-              }}
-            >
-              <AksharaBrand size={isWide ? "md" : "sm"} />
-              <Text style={{ fontFamily: serifFont, fontSize: isWide ? 16 : 13.5, color: colors.espresso }}>
-                Where every page feels like home.
-              </Text>
-              <View className="flex-row flex-wrap items-center gap-2.5" style={{ marginTop: 4 }}>
-                <Pressable
-                  onPress={() => openDocument(primaryDoc, "read")}
-                  className="flex-row items-center gap-1.5"
-                  style={{
-                    backgroundColor: colors.forest,
-                    paddingHorizontal: 18,
-                    paddingVertical: 9,
-                    borderRadius: 999,
-                  }}
-                >
-                  <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: "#FFFDF8" }}>
-                    Start Reading
-                  </Text>
-                  <ArrowRightIcon size={14} color="#FFFDF8" />
-                </Pressable>
-                <Pressable
-                  onPress={handlePickDocument}
-                  className="flex-row items-center gap-1.5"
-                  style={{
-                    backgroundColor: "rgba(255,253,248,0.92)",
-                    paddingHorizontal: 16,
-                    paddingVertical: 9,
-                    borderRadius: 999,
-                    borderWidth: 1.4,
-                    borderColor: colors.forest,
-                  }}
-                >
-                  <PlusIcon size={14} color={colors.forest} />
-                  <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: colors.espresso }}>
-                    Upload PDF
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-          </View>
+          />
 
           {/* === LIBRARY HEADER + SEARCH + DROPZONE === */}
           <View className="flex-row flex-wrap items-center justify-between gap-3">
             <View className="flex-row items-center gap-2">
-              <Text style={{ fontFamily: serifFont, fontSize: isWide ? 34 : 26, fontWeight: "700", color: colors.espresso }}>
+              <Text
+                style={{ fontFamily: serifFont, fontSize: isWide ? 44 : 24, fontWeight: "700", color: colors.espresso }}
+              >
                 Library
               </Text>
-              <BotanicalSprig size={20} />
+              {width >= 380 && <BotanicalSprig size={20} />}
             </View>
 
             <View
               className="flex-row items-center gap-2"
               style={{
-                flex: isWide ? 1 : undefined,
-                width: isWide ? undefined : "100%",
+                flex: 1,
+                minWidth: 0,
                 maxWidth: isWide ? 380 : undefined,
                 backgroundColor: colors.surface,
                 borderRadius: 999,
                 borderWidth: 1,
                 borderColor: "#DDD3BE",
-                paddingHorizontal: 14,
+                paddingHorizontal: isWide ? 14 : 8,
                 paddingVertical: Platform.OS === "ios" ? 10 : 4,
               }}
             >
               <SearchIcon size={16} color={colors.mutedInk} />
               <TextInput
+                ref={searchInput}
                 value={query}
                 onChangeText={setQuery}
-                placeholder="Search your library…"
+                placeholder={isWide ? "Search your library…" : "Search"}
                 placeholderTextColor={colors.mutedInk}
                 style={{
                   flex: 1,
+                  minWidth: 0,
                   fontFamily: sansFont,
                   fontSize: 13.5,
                   color: colors.ink,
@@ -353,9 +291,43 @@ export default function LibraryTabScreen() {
               />
             </View>
 
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setUploadKind("PDF")}
+              style={{
+                borderRadius: 40,
+                backgroundColor: "#006225",
+                paddingHorizontal: isWide ? 22 : 12,
+                height: 42,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 5,
+              }}
+            >
+              <PlusIcon color="white" />
+              <Text style={{ color: "white", fontSize: isWide ? 16 : 13, fontWeight: "600" }}>
+                {isWide ? "Upload PDF" : "Upload"}
+              </Text>
+            </Pressable>
             {isWide && (
               <Pressable
-                onPress={handlePickDocument}
+                onPress={() => setUploadKind("Book")}
+                accessibilityRole="button"
+                style={{
+                  borderWidth: 1,
+                  borderRadius: 32,
+                  borderColor: colors.forest,
+                  paddingHorizontal: 20,
+                  height: 42,
+                  justifyContent: "center",
+                }}
+              >
+                <Text style={{ fontWeight: "600", fontSize: 16, color: colors.forest }}>＋ Book</Text>
+              </Pressable>
+            )}
+            {width >= 1080 && Platform.OS === "web" && (
+              <Pressable
+                onPress={() => setUploadKind("PDF")}
                 className="flex-row items-center gap-2"
                 style={{
                   backgroundColor: colors.surface,
@@ -376,45 +348,73 @@ export default function LibraryTabScreen() {
           </View>
 
           {/* Filter Pills matching mockup */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-            {(
-              [
-                { id: "all", label: "All" },
-                { id: "books", label: "Books" },
-                { id: "papers", label: "Research Papers" },
-                { id: "classical", label: "Classical / Sanskrit" },
-                { id: "offline", label: `Offline (${offlineDocIds.length})` },
-              ] as const
-            ).map((chip) => {
-              const active = filter === chip.id;
-              return (
-                <Pressable
-                  key={chip.id}
-                  onPress={() => setFilter(chip.id)}
-                  style={{
-                    paddingHorizontal: 15,
-                    paddingVertical: 7,
-                    borderRadius: 999,
-                    backgroundColor: active ? colors.forest : colors.surface,
-                    borderWidth: 1,
-                    borderColor: active ? colors.forestDark : "#DCD2BE",
-                  }}
-                >
-                  <Text
+          <View style={{ flexDirection: "row", gap: 8, borderTopWidth: 1, borderColor: "#ded6c6", paddingTop: 12 }}>
+            <ScrollView
+              horizontal
+              style={{ flex: 1 }}
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 8 }}
+            >
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "books", label: "Books" },
+                  { id: "papers", label: "Research Papers" },
+                  { id: "classical", label: "Classical / Sanskrit" },
+                  { id: "offline", label: `Offline (${offlineDocIds.length})` },
+                ] as const
+              ).map((chip) => {
+                const active = filter === chip.id;
+                return (
+                  <Pressable
+                    key={chip.id}
+                    onPress={() => setFilter(chip.id)}
                     style={{
-                      fontFamily: sansFont,
-                      fontSize: 12.5,
-                      fontWeight: "700",
-                      color: active ? "#FFFDF8" : colors.espresso,
+                      paddingHorizontal: isWide ? 24 : 12,
+                      paddingVertical: isWide ? 9 : 8,
+                      borderRadius: 999,
+                      backgroundColor: active ? "#006225" : cream,
+                      borderWidth: 1,
+                      borderColor: active ? colors.forestDark : "#879277",
                     }}
                   >
-                    {chip.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
+                    <Text
+                      style={{
+                        fontFamily: sansFont,
+                        fontSize: isWide ? 16 : 12,
+                        fontWeight: "700",
+                        color: active ? "#FFFDF8" : colors.espresso,
+                      }}
+                    >
+                      {chip.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
 
+            {[false, true].map((value) => (
+              <Pressable
+                key={String(value)}
+                accessibilityRole="button"
+                accessibilityLabel={value ? "List view" : "Grid view"}
+                accessibilityState={{ selected: list === value }}
+                onPress={() => setList(value)}
+                style={{
+                  width: isWide ? 50 : 32,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  borderWidth: 1,
+                  borderRadius: 10,
+                  borderColor: list === value ? colors.forest : colors.borderSoft,
+                }}
+              >
+                <Text style={{ fontSize: 22, color: list === value ? colors.forest : colors.mutedInk }}>
+                  {value ? "☰" : "▦"}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
           {/* Active Upload / Dropzone card */}
           {(uploadJob.active || dragActive) && (
             <View
@@ -433,8 +433,15 @@ export default function LibraryTabScreen() {
               </Text>
               {uploadJob.active && (
                 <>
-                  <Text style={{ fontFamily: sansFont, fontSize: 12.5, color: uploadJob.error ? colors.terracotta : colors.forest }}>
-                    {uploadJob.error || `${STAGE_LABELS[uploadJob.stage] || "Processing…"} · ${uploadJob.progressPercent}%`}
+                  <Text
+                    style={{
+                      fontFamily: sansFont,
+                      fontSize: 12.5,
+                      color: uploadJob.error ? colors.terracotta : colors.forest,
+                    }}
+                  >
+                    {uploadJob.error ||
+                      `${STAGE_LABELS[uploadJob.stage] || "Processing…"} · ${uploadJob.progressPercent}%`}
                   </Text>
                   <View style={{ height: 6, borderRadius: 999, backgroundColor: colors.cardBg, overflow: "hidden" }}>
                     <View
@@ -453,7 +460,12 @@ export default function LibraryTabScreen() {
                           resetUploadJob();
                           router.push(`/doc/${id}?mode=read`);
                         }}
-                        style={{ backgroundColor: colors.forest, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 }}
+                        style={{
+                          backgroundColor: colors.forest,
+                          paddingHorizontal: 14,
+                          paddingVertical: 8,
+                          borderRadius: 999,
+                        }}
                       >
                         <Text style={{ fontFamily: sansFont, fontSize: 12.5, fontWeight: "700", color: "#FFFDF8" }}>
                           Open in reader →
@@ -486,21 +498,25 @@ export default function LibraryTabScreen() {
                 borderColor: colors.borderSoft,
               }}
             >
-              <Image
-                source={STORYBOOK_ASSETS.emptyLibrary}
-                style={[{ width: 150, height: 150 }, paperBlendStyle as object]}
-                resizeMode="contain"
-              />
+              <Spot name={query?"search":"empty"} width={175}/>
               <Text style={{ fontFamily: serifFont, fontSize: 22, fontWeight: "700", color: colors.espresso }}>
                 {query ? "No results found" : "Your library is empty"}
               </Text>
-              <Text style={{ fontFamily: sansFont, fontSize: 13, color: colors.mutedInk, textAlign: "center", maxWidth: 340 }}>
+              <Text
+                style={{
+                  fontFamily: sansFont,
+                  fontSize: 13,
+                  color: colors.mutedInk,
+                  textAlign: "center",
+                  maxWidth: 340,
+                }}
+              >
                 {query
                   ? `We couldn't find anything matching "${query}".`
                   : "Upload a book, paper, or scanned page to start reading with Akshara."}
               </Text>
               <Pressable
-                onPress={query ? () => setQuery("") : handlePickDocument}
+                onPress={query ? () => setQuery("") : () => setUploadKind("PDF")}
                 style={{
                   backgroundColor: colors.forest,
                   paddingHorizontal: 20,
@@ -527,9 +543,21 @@ export default function LibraryTabScreen() {
                   <Pressable
                     key={doc.id}
                     onPress={() => openDocument(doc, "read")}
-                    accessibilityRole="button"
+                    accessibilityRole="link"
                     accessibilityLabel={doc.title}
-                    style={{ width: coverW, gap: 8 }}
+                    style={
+                      list
+                        ? {
+                            width: "100%",
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 18,
+                            borderBottomWidth: 1,
+                            borderColor: colors.borderSoft,
+                            paddingBottom: 12,
+                          }
+                        : { width: coverW, gap: 8 }
+                    }
                   >
                     <DynamicBookCover
                       doc={doc}
@@ -539,15 +567,15 @@ export default function LibraryTabScreen() {
                       isBookmarked={cached}
                       onBookmarkPress={() => void toggleOfflinePack(doc)}
                     />
-                    <View style={{ gap: 2 }}>
+                    <View style={{ gap: 5, flex: list ? 1 : undefined }}>
                       <Text
                         numberOfLines={2}
                         style={{
                           fontFamily: serifFont,
-                          fontSize: isWide ? 15 : 14,
+                          fontSize: isWide ? 20 : 15,
                           fontWeight: "700",
                           color: colors.espresso,
-                          lineHeight: 19,
+                          lineHeight: isWide ? 23 : 18,
                         }}
                       >
                         {doc.title}
@@ -556,10 +584,27 @@ export default function LibraryTabScreen() {
                         Ch. {ch} · {doc.detected_language.toUpperCase()} · {doc.source_type.toUpperCase()}
                       </Text>
                       <View className="flex-row items-center gap-2" style={{ marginTop: 3 }}>
-                        <View style={{ flex: 1, height: 5, borderRadius: 999, backgroundColor: "#E0D8C5", overflow: "hidden" }}>
-                          <View style={{ width: `${pct}%`, height: "100%", backgroundColor: colors.forest, borderRadius: 999 }} />
+                        <View
+                          style={{
+                            flex: 1,
+                            height: 5,
+                            borderRadius: 999,
+                            backgroundColor: "#E0D8C5",
+                            overflow: "hidden",
+                          }}
+                        >
+                          <View
+                            style={{
+                              width: `${pct}%`,
+                              height: "100%",
+                              backgroundColor: colors.forest,
+                              borderRadius: 999,
+                            }}
+                          />
                         </View>
-                        <Text style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "700", color: colors.mutedInk }}>
+                        <Text
+                          style={{ fontFamily: sansFont, fontSize: 10.5, fontWeight: "700", color: colors.mutedInk }}
+                        >
                           {pct}%
                         </Text>
                       </View>

@@ -8,7 +8,8 @@ import sqlite3
 from pathlib import Path
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends, Request
+from services.accounts import Accounts
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
@@ -25,6 +26,7 @@ from services.comic import (
 )
 from services.ingest import DocumentIngestionPipeline
 from services.ocr import OCRAdapter, get_ocr_adapter
+from services.simulation import SimulationService
 from services.store import DocumentStore
 from services.artifacts import build_artifact_store
 from services.jobs import configure_jobs
@@ -46,7 +48,10 @@ def create_app(
     cfg = settings or get_settings()
     configure_monitoring(cfg)
     is_live = cfg.akshara_provider_mode == "live"
-    registry = build_provider_registry(cfg)
+    private = cfg.accounts_table is not None or cfg.google_client_id is not None
+    if private and not (cfg.accounts_table and cfg.google_client_id and cfg.artifact_backend == "s3"
+                        and cfg.job_backend == "local"):
+        raise ValueError("Accounts require DynamoDB, Google client ID, S3 and local jobs")
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -59,6 +64,14 @@ def create_app(
                 raise RuntimeError("This storage directory already has an API process. Use one worker.") from exc
             for warning in application.state.provider_registry.warnings:
                 logger.warning("Provider config warning: %s", warning)
+            if accounts:
+                try:
+                    yield
+                finally:
+                    for task in workers.values():
+                        task.cancel()
+                    await asyncio.gather(*workers.values(), return_exceptions=True)
+                return
             application.state.jobs.recover()
             publisher = asyncio.create_task(application.state.jobs.run_pending())
             try:
@@ -77,38 +90,49 @@ def create_app(
     )
 
     # Eagerly initialize app.state so TestClient(app) works both with and without `with`.
-    storage_dir = cfg.storage_dir
-    application.state.settings = cfg
-    application.state.provider_registry = registry
-    application.state.document_store = DocumentStore(storage_dir / "akshara.db")
-    application.state.artifacts = build_artifact_store(cfg)
-    application.state.ingestion_pipeline = DocumentIngestionPipeline(
-        storage_dir,
-        ocr_adapter=ocr_adapter or get_ocr_adapter(ocr_provider=registry.ocr, is_live=is_live),
-        allow_private_urls=cfg.allow_private_urls,
-    )
-    application.state.comic_pipeline = ComicGenerationPipeline(
-        storage_dir,
-        script_planner=comic_planner or get_script_planner(
-            llm_provider=registry.llm, embedding_provider=registry.embeddings, is_live=is_live,
-        ),
-        doc_ai=registry.ocr if is_live and hasattr(registry.ocr, "parse_document") else None,
-        artifact_store=application.state.artifacts,
-        image_generator=comic_image_generator
-        or get_comic_image_generator(image_provider=registry.image, is_live=is_live),
-        insight_classifier=registry.llm if hasattr(registry.llm, "classify_key_insight") else None,
-        is_live=is_live,
-    )
-    application.state.voice_pipeline = VoicePipelineService(
-        storage_dir,
-        translator=registry.translator,
-        tts_provider=tts_provider or get_tts_provider(tts_router=registry.tts_router, is_live=is_live),
-        retriever=retriever,
-        llm_provider=registry.llm,
-        embedding_provider=registry.embeddings,
-        pgvector_dsn=cfg.pgvector_dsn,
-        is_live=is_live,
-    )
+    def initialize(application, cfg):
+        registry = build_provider_registry(cfg)
+        storage_dir = cfg.storage_dir
+        application.state.settings = cfg
+        application.state.provider_registry = registry
+        application.state.document_store = DocumentStore(storage_dir / "akshara.db")
+        application.state.artifacts = build_artifact_store(cfg)
+        application.state.ingestion_pipeline = DocumentIngestionPipeline(
+            storage_dir,
+            ocr_adapter=ocr_adapter or get_ocr_adapter(ocr_provider=registry.ocr, is_live=is_live),
+            allow_private_urls=cfg.allow_private_urls,
+        )
+        application.state.comic_pipeline = ComicGenerationPipeline(
+            storage_dir,
+            script_planner=comic_planner or get_script_planner(
+                llm_provider=registry.llm, embedding_provider=registry.embeddings, is_live=is_live,
+            ),
+            doc_ai=registry.ocr if is_live and hasattr(registry.ocr, "parse_document") else None,
+            artifact_store=application.state.artifacts,
+            image_generator=comic_image_generator
+            or get_comic_image_generator(image_provider=registry.image, is_live=is_live),
+            insight_classifier=registry.llm if hasattr(registry.llm, "classify_key_insight") else None,
+            is_live=is_live,
+        )
+        application.state.voice_pipeline = VoicePipelineService(
+            storage_dir,
+            translator=registry.translator,
+            tts_provider=tts_provider or get_tts_provider(tts_router=registry.tts_router, is_live=is_live),
+            retriever=retriever,
+            llm_provider=registry.llm,
+            embedding_provider=registry.embeddings,
+            pgvector_dsn=cfg.pgvector_dsn,
+            is_live=is_live,
+        )
+        application.state.simulation_service = SimulationService(
+            storage_dir,
+            api_key=cfg.sarvam_api_key,
+            is_live=is_live,
+        )
+        application.state.jobs = configure_jobs(application)
+
+    initialize(application, cfg)
+    accounts = Accounts(application, initialize) if private else None
 
     application.add_middleware(
         CORSMiddleware,
@@ -136,6 +160,12 @@ def create_app(
         except (OSError, sqlite3.Error) as exc:
             logger.warning("Storage readiness check failed: %s", type(exc).__name__)
             raise HTTPException(status_code=503, detail="Storage unavailable") from exc
+        if accounts:
+            try:
+                accounts.read("SYSTEM", "READY")
+                accounts.s3.head_bucket(Bucket=cfg.s3_bucket)
+            except Exception as exc:
+                raise HTTPException(503, "Private storage unavailable") from exc
         return {"status": "ready", "storage": "writable"}
 
     @application.get("/v1/health/infrastructure", tags=["system"])
@@ -159,11 +189,21 @@ def create_app(
         async def root() -> dict[str, str]:
             return {"service": cfg.app_name, "version": cfg.version, "health": "/health"}
 
-    application.state.jobs = configure_jobs(application)
+    workers = {}
 
-    application.include_router(documents_router)
-    application.include_router(comics_router)
-    application.include_router(voice_router)
+    async def bind_services(request: Request):
+        if accounts is None:
+            request.state.services = application.state
+            return
+        await asyncio.to_thread(accounts.bind, request)
+        jobs = request.state.services.jobs
+        if (jobs not in workers or workers[jobs].done()) and jobs.status()["awaiting_dispatch"]:
+            workers[jobs] = asyncio.create_task(jobs.run_pending())
+
+    if accounts:
+        accounts.install(application)
+    for router in (documents_router, comics_router, voice_router):
+        application.include_router(router, dependencies=[Depends(bind_services)])
 
     if has_web_app and web_root is not None:
         _api_prefixes = ("v1/", "api/", "docs", "redoc", "openapi.json", "health", "ready")

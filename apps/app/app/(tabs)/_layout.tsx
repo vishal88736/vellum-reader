@@ -3,22 +3,16 @@ import { colors } from "@akshara/tokens";
 import { Tabs, usePathname, useRouter, type Href } from "expo-router";
 import { Platform, Pressable, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import {
-  BookOpenIcon,
-  BookmarkIcon,
-  HeadphonesIcon,
-  LibraryIcon,
-  SearchIcon,
-} from "@/components/Icons";
-import { AksharaBrand, sansFont } from "@/components/StorybookArt";
+import { BookOpenIcon, BookmarkIcon, HeadphonesIcon, LibraryIcon, SearchIcon } from "@/components/Icons";
+import { Logo, cream } from "@/components/Forest";
+import { sansFont } from "@/components/StorybookArt";
 import { MiniPlayer } from "@/components/audio/MiniPlayer";
-import { useAksharaStore } from "@/lib/store";
 
 interface NavItem {
   name: "index" | "reader" | "audio" | "vault";
   label: string;
   href: Href;
-  match: (pathname: string) => boolean;
+
   Icon: typeof LibraryIcon;
 }
 
@@ -27,28 +21,24 @@ const NAV_ITEMS: NavItem[] = [
     name: "index",
     label: "Home",
     href: "/",
-    match: (p) => p === "/" || p === "/index",
     Icon: BookOpenIcon,
   },
   {
     name: "reader",
     label: "Library",
     href: "/reader",
-    match: (p) => p.startsWith("/reader"),
     Icon: LibraryIcon,
   },
   {
     name: "audio",
     label: "Audio",
     href: "/audio",
-    match: (p) => p.startsWith("/audio"),
     Icon: HeadphonesIcon,
   },
   {
     name: "vault",
     label: "Marks",
     href: "/vault",
-    match: (p) => p.startsWith("/vault"),
     Icon: BookmarkIcon,
   },
 ];
@@ -63,97 +53,98 @@ export default function TabsLayout() {
   const isWide = hydrated && width >= 768;
   const pathname = usePathname();
   const router = useRouter();
-  const vaultCount = useAksharaStore((s) => s.vaultItems.length);
-
   if (isWide) {
+    const scale = Math.min(width / 1672, 1.18);
+    const links = [
+      ["Library", () => router.navigate("/reader")],
+      ...["Stories", "Clubs", "About"].map(
+        (label) =>
+          [
+            label,
+            () =>
+              router.navigate({ pathname: "/", params: { section: label.toLowerCase(), visit: String(Date.now()) } }),
+          ] as const,
+      ),
+      ["Audio", () => router.navigate("/audio")],
+    ] as const;
     return (
-      <View style={{ flex: 1, backgroundColor: colors.parchment }}>
-        {/* Storybook Forest Horizontal Top Navbar matching reference web layout */}
+      <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: cream }}>
         <View
-          className="flex-row items-center justify-between"
           style={{
-            height: 62,
-            paddingHorizontal: 32,
-            backgroundColor: colors.surface,
+            marginHorizontal: "3.2%",
+            paddingHorizontal: "1.6%",
+            height: Math.max(60, 97 * scale),
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
             borderBottomWidth: 1,
-            borderBottomColor: "#E6DEC9",
+            borderColor: "#ddd6c6",
           }}
         >
           <Pressable
-            onPress={() => router.navigate("/")}
             accessibilityRole="link"
             accessibilityLabel="Akshara home"
+            onPress={() => router.navigate({ pathname: "/", params: { section: "home", visit: String(Date.now()) } })}
           >
-            <AksharaBrand size="sm" />
+            <Logo width={254 * scale} />
           </Pressable>
-
-          <View className="flex-row items-center gap-7" style={{ height: "100%" }}>
-            {NAV_ITEMS.map(({ name, label, href, match }) => {
-              const active = match(pathname);
+          <View style={{ flexDirection: "row", gap: 54 * scale }}>
+            {links.map(([label, onPress]) => {
+              const active = label === "Library" ? pathname === "/reader" : label === "Audio" && pathname === "/audio";
               return (
                 <Pressable
-                  key={name}
-                  onPress={() => router.navigate(href)}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: active }}
+                  key={label}
+                  accessibilityRole="link"
+                  onPress={onPress}
                   style={{
-                    height: "100%",
-                    justifyContent: "center",
-                    borderBottomWidth: 2.5,
-                    borderBottomColor: active ? colors.forest : "transparent",
-                    paddingHorizontal: 2,
+                    paddingVertical: 10,
+                    borderBottomWidth: 2,
+                    borderColor: active ? colors.forest : "transparent",
                   }}
                 >
                   <Text
                     style={{
+                      fontSize: Math.max(14, 25 * scale),
+                      fontWeight: "500",
                       fontFamily: sansFont,
-                      fontSize: 14.5,
-                      fontWeight: active ? "700" : "500",
-                      color: active ? colors.forest : colors.ink,
+                      color: active ? colors.forest : "#321709",
                     }}
                   >
                     {label}
-                    {name === "vault" && vaultCount > 0 ? ` (${vaultCount})` : ""}
                   </Text>
                 </Pressable>
               );
             })}
           </View>
-
-          <View className="flex-row items-center gap-3">
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 26 * scale }}>
             <Pressable
-              onPress={() => router.navigate("/reader")}
-              accessibilityRole="button"
               accessibilityLabel="Search library"
-              style={{
-                width: 36,
-                height: 36,
-                borderRadius: 18,
-                alignItems: "center",
-                justifyContent: "center",
-                backgroundColor: colors.cardBg,
-                borderWidth: 1,
-                borderColor: "#E3DBC9",
-              }}
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() => router.navigate({ pathname: "/reader", params: { search: String(Date.now()) } })}
             >
-              <SearchIcon size={17} color={colors.espresso} />
+              <SearchIcon size={Math.max(19, 32 * scale)} color={colors.espresso} />
             </Pressable>
             <Pressable
-              onPress={() => router.navigate("/reader")}
-              accessibilityRole="button"
+              accessibilityRole="link"
+              onPress={() => router.navigate("/vault")}
               style={{
-                paddingHorizontal: 16,
-                height: 36,
-                borderRadius: 999,
                 borderWidth: 1.4,
+                borderRadius: 50,
                 borderColor: colors.forest,
-                alignItems: "center",
-                justifyContent: "center",
-                backgroundColor: "transparent",
+                paddingHorizontal: 28 * scale,
+                paddingVertical: 9 * scale,
               }}
             >
-              <Text style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "700", color: colors.forest }}>
-                Open Shelf
+              <Text
+                style={{
+                  fontFamily: sansFont,
+                  fontSize: Math.max(14, 22 * scale),
+                  fontWeight: "600",
+                  color: colors.forest,
+                }}
+              >
+                Marks
               </Text>
             </Pressable>
           </View>
@@ -173,7 +164,7 @@ export default function TabsLayout() {
           </Tabs>
         </View>
         <MiniPlayer />
-      </View>
+      </SafeAreaView>
     );
   }
 

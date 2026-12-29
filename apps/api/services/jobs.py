@@ -40,6 +40,8 @@ class JobDispatcher:
                 (job_id, kind, json.dumps(payload), 1 if self.client is None else 0),
             )
         if self.client is None:
+            if hasattr(self.app.state, "checkpoint"):
+                await asyncio.to_thread(self._checkpoint_submission, payload["document_id"])
             background.add_task(self.execute, job_id)
         else:
             # The startup publisher also retries submissions after transport failures.
@@ -48,6 +50,11 @@ class JobDispatcher:
             except Exception:
                 logger.warning("Job event submission deferred for %s", job_id)
         return job_id
+
+    def _checkpoint_submission(self, document_id):
+        with self.execution_lock:
+            self.app.state.artifacts.publish_document(document_id)
+            self.app.state.checkpoint()
 
     async def publish(self, job_id: str) -> None:
         import inngest
@@ -137,6 +144,8 @@ class JobDispatcher:
                 rows = conn.execute(
                     "SELECT id, generated FROM work_items WHERE completed = 0 AND sent = 0"
                 ).fetchall()
+            if not rows and hasattr(self.app.state, "checkpoint"):
+                return
             for job_id, generated in rows:
                 if now < self._local_retry_after.get(job_id, 0.0):
                     continue
@@ -193,10 +202,14 @@ class JobDispatcher:
                         (not succeeded, job_id),
                     )
                 if not succeeded:
+                    if hasattr(self.app.state, "checkpoint"):
+                        self.app.state.checkpoint()
                     return {"job_id": job_id, "completed": True, "failed": True}
             self.app.state.artifacts.publish_document(payload["document_id"])
             with sqlite3.connect(self.db) as conn:
                 conn.execute("UPDATE work_items SET completed = 1 WHERE id = ?", (job_id,))
+            if hasattr(self.app.state, "checkpoint"):
+                self.app.state.checkpoint()
             return {"job_id": job_id, "completed": True}
 
     def _generate(self, kind: str, payload: dict) -> bool:

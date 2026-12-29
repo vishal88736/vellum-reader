@@ -14,8 +14,11 @@ export default function AudioTabScreen() {
   const setDocumentBlocks = useAksharaStore((s) => s.setDocumentBlocks);
   const setActiveBlockId = useAksharaStore((s) => s.setActiveBlockId);
 
-  const list = documents.length > 0 ? documents : SAMPLE_DOCUMENTS;
-  const activeDoc = list.find((d) => d.id === activeDocId) ?? list[0]!;
+  const activeDoc =
+    documents.find((d) => d.id === activeDocId) ??
+    SAMPLE_DOCUMENTS.find((d) => d.id === activeDocId) ??
+    documents[0] ??
+    SAMPLE_DOCUMENTS[0]!;
   const blocks = blocksByDoc[activeDoc.id] ?? SAMPLE_BLOCKS[activeDoc.id] ?? [];
 
   useEffect(() => {

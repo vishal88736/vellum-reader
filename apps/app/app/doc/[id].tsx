@@ -1,3 +1,6 @@
+import { Modal } from "react-native";
+import { TranslateLanguagePicker } from "@/components/reader/LanguagePicker";
+import { stories } from "@/lib/stories";
 import { useEffect, useRef, useState } from "react";
 import { AkshuMascot } from "@akshara/akshu";
 import { colors, fontFamilies } from "@akshara/tokens";
@@ -26,7 +29,13 @@ import { VoiceStage } from "@/components/audio/VoiceStage";
 import { ComicView } from "@/components/comic/ComicView";
 import { ReflowView } from "@/components/reader/ReflowView";
 import { TypographySheet } from "@/components/reader/TypographySheet";
-import { SAMPLE_DOCUMENTS, fetchDocumentBlocks, fetchDocuments, fetchDocumentStatus, isSampleDocument } from "@/lib/api";
+import {
+  SAMPLE_DOCUMENTS,
+  fetchDocumentBlocks,
+  fetchDocuments,
+  fetchDocumentStatus,
+  isSampleDocument,
+} from "@/lib/api";
 import { getTranslateLanguage } from "@/lib/languages";
 import { useAksharaStore, type ReaderMode } from "@/lib/store";
 import { getOfflineBlocks } from "@/services/offlineCache";
@@ -60,7 +69,7 @@ const TOOLBAR_SHADOW = Platform.select<ViewStyle>({
 });
 
 export default function UnifiedDocumentScreen() {
-  const { id, mode: modeParam } = useLocalSearchParams<{ id: string; mode?: string }>();
+  const { id, mode: modeParam, tool } = useLocalSearchParams<{ id: string; mode?: string; tool?: string }>();
   const documentId = id ?? "sample_attention";
   const router = useRouter();
   const { width } = useWindowDimensions();
@@ -78,12 +87,15 @@ export default function UnifiedDocumentScreen() {
   const recordActivity = useAksharaStore((s) => s.recordActivity);
   const typography = useAksharaStore((s) => s.typography);
   const targetLanguage = useAksharaStore((s) => s.targetLanguage);
+  const [showLanguage, setShowLanguage] = useState(false);
+  const setLanguage = useAksharaStore((s) => s.setTargetLanguage);
+  const isStory = stories.some((s) => s.id === documentId);
   const activeLangMeta = getTranslateLanguage(targetLanguage);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [chromeVisible, setChromeVisible] = useState(true);
-  const [aaOpen, setAaOpen] = useState(false);
+  const [aaOpen, setAaOpen] = useState(tool === "zoom");
   const [peekOpen, setPeekOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [askSheetTrigger, setAskSheetTrigger] = useState(0);
@@ -100,8 +112,7 @@ export default function UnifiedDocumentScreen() {
     setChromeVisible(true);
   }, [readerMode]);
 
-  const doc =
-    documents.find((d) => d.id === documentId) ??
+  const doc = documents.find((d) => d.id === documentId) ??
     SAMPLE_DOCUMENTS.find((d) => d.id === documentId) ?? {
       id: documentId,
       title: "Document",
@@ -157,13 +168,21 @@ export default function UnifiedDocumentScreen() {
         let status = await fetchDocumentStatus(documentId);
         while (alive && status.status !== "ready") {
           if (status.status === "failed") throw new Error(status.error || "Book processing failed.");
-          setStatusText(status.stage === "queued" ? "Waiting to process this book…" : `Preparing pages · ${status.progress_percent}%`);
+          setStatusText(
+            status.stage === "queued"
+              ? "Waiting to process this book…"
+              : `Preparing pages · ${status.progress_percent}%`,
+          );
           await new Promise((resolve) => setTimeout(resolve, 1500));
           if (!alive) return [];
           status = await fetchDocumentStatus(documentId);
         }
         if (!alive) return [];
-        if (!documents.some((d) => d.id === documentId && d.status === "ready" && d.total_chapters === status.total_chapters)) {
+        if (
+          !documents.some(
+            (d) => d.id === documentId && d.status === "ready" && d.total_chapters === status.total_chapters,
+          )
+        ) {
           const current = (await fetchDocuments()).find((d) => d.id === documentId);
           if (current && alive) upsertDocument(current);
         }
@@ -182,7 +201,9 @@ export default function UnifiedDocumentScreen() {
         if (first && state.progressByDoc[documentId]?.chapterIndex !== chapter) {
           const total = state.documents.find((d) => d.id === documentId)?.total_chapters ?? 1;
           state.updateProgress(documentId, {
-            blockId: first.block_id, chapterIndex: chapter, pageNumber: first.page_number,
+            blockId: first.block_id,
+            chapterIndex: chapter,
+            pageNumber: first.page_number,
             ratio: chapter / Math.max(total, chapter + 1),
           });
         }
@@ -210,12 +231,7 @@ export default function UnifiedDocumentScreen() {
   }, [documentId, chapter, retry]);
 
   const isNight = typography.theme === "night";
-  const pageBg =
-    typography.theme === "night"
-      ? "#141210"
-      : typography.theme === "light"
-        ? "#FFFFFF"
-        : colors.parchment;
+  const pageBg = typography.theme === "night" ? "#141210" : typography.theme === "light" ? "#FFFFFF" : colors.parchment;
   const surfaceBg = isNight ? "#1E1B17" : typography.theme === "light" ? "#FFFFFF" : colors.surface;
   const ink = isNight ? "#F2EDE2" : "#1D1B18";
   const muted = isNight ? "#B2ADA2" : colors.mutedInk;
@@ -223,7 +239,10 @@ export default function UnifiedDocumentScreen() {
   const border = isNight ? "rgba(242,237,226,0.14)" : "#E2DAC6";
   const accent = isNight ? colors.gold : colors.forest;
 
-  const activeIdx = Math.max(0, blocks.findIndex((b) => b.block_id === activeBlockId));
+  const activeIdx = Math.max(
+    0,
+    blocks.findIndex((b) => b.block_id === activeBlockId),
+  );
   const progressRatio = blocks.length > 0 ? Math.min(1, (activeIdx + 1) / blocks.length) : 0;
   const remainingWords = blocks
     .slice(activeIdx)
@@ -262,9 +281,7 @@ export default function UnifiedDocumentScreen() {
                 flexShrink: 0,
               }}
             >
-              <Text style={{ fontFamily: sansFont, fontSize: 12.5, fontWeight: "700", color: ink }}>
-                ‹ Library
-              </Text>
+              <Text style={{ fontFamily: sansFont, fontSize: 12.5, fontWeight: "700", color: ink }}>‹ Library</Text>
             </Pressable>
 
             {isWide && <DynamicBookCover doc={doc} width={28} height={38} />}
@@ -314,12 +331,10 @@ export default function UnifiedDocumentScreen() {
                 justifyContent: "center",
               }}
             >
-              <Text style={{ fontFamily: serifFont, fontSize: 13.5, fontWeight: "700", color: accent }}>
-                Aa
-              </Text>
+              <Text style={{ fontFamily: serifFont, fontSize: 13.5, fontWeight: "700", color: accent }}>Aa</Text>
             </Pressable>
 
-            {readerMode === "read" ? (
+            {readerMode === "read" && isStory ? null : readerMode === "read" ? (
               <Pressable
                 onPress={() => setPeekOpen((p) => !p)}
                 accessibilityRole="button"
@@ -365,14 +380,15 @@ export default function UnifiedDocumentScreen() {
                 }}
               >
                 <BookOpenIcon size={13} color={ink} />
-                <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "700", color: ink }}>
-                  Read
-                </Text>
+                <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "700", color: ink }}>Read</Text>
               </Pressable>
             )}
 
-            {width >= 480 && (
-              <View
+            {width >= 360 && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Translation language"
+                onPress={() => setShowLanguage(true)}
                 style={{
                   paddingHorizontal: 9,
                   height: 34,
@@ -387,10 +403,10 @@ export default function UnifiedDocumentScreen() {
                 <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: ink }}>
                   {activeLangMeta.shortLabel} ▾
                 </Text>
-              </View>
+              </Pressable>
             )}
 
-            {width >= 520 && (
+            {width >= 390 && (
               <Pressable
                 onPress={() => router.navigate("/vault")}
                 accessibilityRole="button"
@@ -420,18 +436,31 @@ export default function UnifiedDocumentScreen() {
               <Text style={{ padding: 8, color: chapter === 0 ? muted : ink }}>‹ Previous</Text>
             </Pressable>
             <Pressable onPress={() => setChapterMenu(!chapterMenu)} accessibilityRole="button">
-              <Text style={{ fontWeight: "700", color: ink }}>Chapter {chapter + 1} of {doc.total_chapters} ▾</Text>
+              <Text style={{ fontWeight: "700", color: ink }}>
+                Chapter {chapter + 1} of {doc.total_chapters} ▾
+              </Text>
             </Pressable>
-            <Pressable disabled={chapter + 1 >= doc.total_chapters} onPress={() => setChapter(chapter + 1)} accessibilityRole="button">
+            <Pressable
+              disabled={chapter + 1 >= doc.total_chapters}
+              onPress={() => setChapter(chapter + 1)}
+              accessibilityRole="button"
+            >
               <Text style={{ padding: 8, color: chapter + 1 >= doc.total_chapters ? muted : ink }}>Next ›</Text>
             </Pressable>
           </View>
           {chapterMenu && (
             <ScrollView horizontal contentContainerStyle={{ gap: 6 }}>
               {Array.from({ length: doc.total_chapters }, (_, i) => (
-                <Pressable key={i} accessibilityRole="button" accessibilityLabel={`Chapter ${i + 1}`}
-                  onPress={() => { setChapter(i); setChapterMenu(false); }}
-                  style={{ padding: 10, borderRadius: 10, backgroundColor: i === chapter ? colors.teal : subtlePill }}>
+                <Pressable
+                  key={i}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Chapter ${i + 1}`}
+                  onPress={() => {
+                    setChapter(i);
+                    setChapterMenu(false);
+                  }}
+                  style={{ padding: 10, borderRadius: 10, backgroundColor: i === chapter ? colors.teal : subtlePill }}
+                >
                   <Text style={{ color: i === chapter ? colors.surface : ink }}>{i + 1}</Text>
                 </Pressable>
               ))}
@@ -458,6 +487,7 @@ export default function UnifiedDocumentScreen() {
         </View>
       ) : readerMode === "read" ? (
         <ReflowView
+          initialTool={tool}
           documentId={documentId}
           documentTitle={doc.title}
           sourceLanguage={doc.detected_language}
@@ -493,6 +523,7 @@ export default function UnifiedDocumentScreen() {
         />
       ) : (
         <VoiceStage
+          initialMode="podcast"
           documentId={documentId}
           documentTitle={doc.title}
           chapterIndex={chapter}
@@ -528,7 +559,7 @@ export default function UnifiedDocumentScreen() {
         >
           <View
             className="flex-row items-center gap-2.5"
-            style={{ width: isWide ? 220 : "100%", justifyContent: isWide ? "flex-start" : "space-between" }}
+            style={{ width: isWide ? 310 : "100%", justifyContent: isWide ? "flex-start" : "space-between" }}
           >
             <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "600", color: muted }}>
               Ch. {chapter + 1} · ~{minutesLeft} min left
@@ -536,7 +567,7 @@ export default function UnifiedDocumentScreen() {
             <View
               style={{
                 flex: 1,
-                maxWidth: isWide ? 100 : 160,
+                maxWidth: 160,
                 height: 5,
                 borderRadius: 999,
                 backgroundColor: isNight ? "#332F28" : "#E3DBC9",
@@ -559,7 +590,7 @@ export default function UnifiedDocumentScreen() {
             style={{
               flex: isWide ? 1 : undefined,
               width: isWide ? undefined : "100%",
-              maxWidth: isWide ? 560 : 420,
+              maxWidth: isWide ? 630 : 420,
               gap: 4,
             }}
           >
@@ -581,7 +612,7 @@ export default function UnifiedDocumentScreen() {
               }}
             >
               <SearchIcon size={16} color={ink} strokeWidth={1.9} />
-              <Text style={{ fontFamily: sansFont, fontSize: isWide ? 13 : 10.5, fontWeight: "600", color: ink }}>
+              <Text style={{ fontFamily: sansFont, fontSize: isWide ? 15 : 11, fontWeight: "600", color: ink }}>
                 Search
               </Text>
             </Pressable>
@@ -603,11 +634,7 @@ export default function UnifiedDocumentScreen() {
                     flex: 1,
                     height: 38,
                     borderRadius: 12,
-                    backgroundColor: active
-                      ? isNight
-                        ? "rgba(232,182,85,0.18)"
-                        : colors.sageWash
-                      : "transparent",
+                    backgroundColor: active ? (isNight ? "rgba(232,182,85,0.18)" : colors.sageWash) : "transparent",
                     alignItems: "center",
                     justifyContent: "center",
                     flexDirection: isWide ? "row" : "column",
@@ -618,7 +645,7 @@ export default function UnifiedDocumentScreen() {
                   <Text
                     style={{
                       fontFamily: sansFont,
-                      fontSize: isWide ? 13 : 10.5,
+                      fontSize: isWide ? 15 : 11,
                       fontWeight: active ? "700" : "600",
                       color: active ? accent : ink,
                     }}
@@ -648,10 +675,13 @@ export default function UnifiedDocumentScreen() {
             >
               <Image
                 source={STORYBOOK_ASSETS.akshuBear}
-                style={[{ width: isWide ? 22 : 18, height: isWide ? 22 : 18, borderRadius: 11 }, isNight ? {} : (paperBlendStyle as object)]}
+                style={[
+                  { width: isWide ? 22 : 18, height: isWide ? 22 : 18, borderRadius: 11 },
+                  isNight ? {} : (paperBlendStyle as object),
+                ]}
                 resizeMode="contain"
               />
-              <Text style={{ fontFamily: sansFont, fontSize: isWide ? 13 : 10.5, fontWeight: "600", color: ink }}>
+              <Text style={{ fontFamily: sansFont, fontSize: isWide ? 15 : 11, fontWeight: "600", color: ink }}>
                 Ask Akshu
               </Text>
             </Pressable>
@@ -659,6 +689,52 @@ export default function UnifiedDocumentScreen() {
         </View>
       </SafeAreaView>
 
+      <Modal visible={showLanguage} transparent animationType="fade" onRequestClose={() => setShowLanguage(false)}>
+        <Pressable
+          onPress={() => setShowLanguage(false)}
+          style={{
+            flex: 1,
+            paddingHorizontal: 14,
+            paddingTop: 68,
+            alignItems: "flex-end",
+            backgroundColor: "rgba(0,0,0,.18)",
+          }}
+        >
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            style={{
+              padding: 16,
+              gap: 14,
+              width: "100%",
+              maxWidth: 360,
+              backgroundColor: surfaceBg,
+              borderRadius: 16,
+              borderWidth: 1,
+              borderColor: border,
+            }}
+          >
+            <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+              <Text style={{ fontFamily: serifFont, color: ink, fontSize: 19 }}>Translate to</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close language picker"
+                onPress={() => setShowLanguage(false)}
+                hitSlop={10}
+              >
+                <Text style={{ fontSize: 18, color: ink }}>×</Text>
+              </Pressable>
+            </View>
+            <TranslateLanguagePicker
+              value={targetLanguage}
+              isNight={isNight}
+              onChange={(lang) => {
+                setLanguage(lang);
+                setShowLanguage(false);
+              }}
+            />
+          </Pressable>
+        </Pressable>
+      </Modal>
       <TypographySheet visible={aaOpen} onClose={() => setAaOpen(false)} />
     </SafeAreaView>
   );

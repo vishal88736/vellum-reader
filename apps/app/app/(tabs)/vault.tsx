@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AkshuMascot } from "@akshara/akshu";
+import { Spot } from "@/components/Forest";
 import {
   computeMemoryRestoredPercent,
   formatIntervalLabel,
@@ -86,6 +86,7 @@ function buildMarkdownExport(items: VaultItem[]): string {
 
 export default function VaultTabScreen() {
   const router = useRouter();
+  const activeDocId = useAksharaStore(s=>s.activeDocId);
   const vaultItems = useAksharaStore((s) => s.vaultItems);
   const reviewVaultCard = useAksharaStore((s) => s.reviewVaultCard);
   const removeFromVault = useAksharaStore((s) => s.removeFromVault);
@@ -304,8 +305,7 @@ export default function VaultTabScreen() {
             })}
           </View>
 
-          {/* Botanical Memory Restored card */}
-          <View
+          {vaultItems.length > 0 && <View
             className="flex-row flex-wrap items-center gap-4"
             style={{
               backgroundColor: colors.sageWash,
@@ -341,7 +341,7 @@ export default function VaultTabScreen() {
                 <View style={{ width: `${memoryRestored}%`, height: "100%", backgroundColor: colors.ink, borderRadius: 999 }} />
               </View>
             </View>
-          </View>
+          </View>}
 
           {/* Pill Search matching Journals screen */}
           <TextInput
@@ -373,13 +373,20 @@ export default function VaultTabScreen() {
                 gap: 10,
               }}
             >
-              <AkshuMascot state="reading" size={96} animated />
-              <Text style={{ fontFamily: serifFont, fontSize: 19, fontWeight: "700", color: colors.ink }}>
-                {query ? "No matching notes found" : "Your Vault is ready"}
+              <Spot name={query||vaultItems.length?"search":"marks"} width={160}/>
+              <Text style={{fontFamily:serifFont,fontSize:25,fontWeight:"700",color:colors.ink}}>
+                {query||vaultItems.length?"No results":"No marks yet"}
               </Text>
-              <Text style={{ fontFamily: sansFont, fontSize: 13, color: colors.mutedInk, textAlign: "center" }}>
-                Save words, technical terms, Sandhi breakdowns, or Ask-Akshu answers from any book.
+              <Text style={{fontFamily:sansFont,fontSize:14,color:colors.mutedInk,textAlign:"center"}}>
+                {query||vaultItems.length?"Try another search or show all marks.":"Highlights, notes, and saved words will appear here as you read."}
               </Text>
+              <Pressable accessibilityRole="button" onPress={()=>{
+                if(query||vaultItems.length){setQuery("");setKindFilter("all")}
+                else if(activeDocId)router.push(`/doc/${activeDocId}?mode=read`);
+                else router.navigate("/reader")
+              }} style={{paddingVertical:12,paddingHorizontal:24,borderRadius:30,backgroundColor:colors.forest}}>
+                <Text style={{fontFamily:sansFont,fontWeight:"600",color:"white"}}>{query||vaultItems.length?"Show all marks":activeDocId?"Back to reading":"Explore books"}</Text>
+              </Pressable>
             </View>
           ) : (
             <View style={{ gap: 12 }}>

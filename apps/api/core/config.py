@@ -59,6 +59,8 @@ class Settings(BaseSettings):
         populate_by_name=True,
     )
 
+    accounts_table: str | None = Field(default=None, validation_alias="AKSHARA_ACCOUNTS_TABLE")
+    google_client_id: str | None = Field(default=None, validation_alias="AKSHARA_GOOGLE_CLIENT_ID")
     artifact_backend: Literal["local", "s3"] = Field(default="local", validation_alias="ARTIFACT_BACKEND")
     s3_access_key_id: str | None = Field(default=None, validation_alias="AWS_ACCESS_KEY_ID", repr=False)
     s3_secret_access_key: str | None = Field(default=None, validation_alias="AWS_SECRET_ACCESS_KEY", repr=False)

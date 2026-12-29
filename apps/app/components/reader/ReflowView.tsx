@@ -1,3 +1,5 @@
+import {RetentionDemo} from "./RetentionDemo";
+import {Spot,Art,featureArt} from "../Forest";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ContentBlock } from "@akshara/schema";
 import { colors, fontFamilies } from "@akshara/tokens";
@@ -27,6 +29,7 @@ import {
   MediaTableGrid,
 } from "@/components/reader/MediaLightboxModal";
 import { OriginalPagePeek } from "@/components/reader/OriginalPagePeek";
+import { SimulationCard } from "@/components/reader/SimulationCard";
 import { TranslatePopover, type SelectionTarget } from "@/components/reader/TranslatePopover";
 import { askAkshuQuestion } from "@/lib/api";
 import { getTranslateLanguage } from "@/lib/languages";
@@ -65,6 +68,7 @@ interface ReflowViewProps {
   onPeekOpenChange: (open: boolean) => void;
   searchOpen?: boolean;
   onSearchOpenChange?: (open: boolean) => void;
+  initialTool?: string;
   askSheetTrigger?: number;
   initialScrollY?: number;
   preferActiveBlockOnMount?: boolean;
@@ -118,6 +122,7 @@ export function ReflowView({
   onPeekOpenChange,
   searchOpen = false,
   onSearchOpenChange,
+  initialTool,
   askSheetTrigger = 0,
   initialScrollY = 0,
   preferActiveBlockOnMount = false,
@@ -134,6 +139,7 @@ export function ReflowView({
   const saveToVault = useAksharaStore((s) => s.saveToVault);
   const targetLanguage = useAksharaStore((s) => s.targetLanguage);
 
+  const [simulateBlockId, setSimulateBlockId] = useState<string | null>(null);
   const [formulaTarget, setFormulaTarget] = useState<{
     blockId: string;
     equation: string;
@@ -153,6 +159,7 @@ export function ReflowView({
   const [noteDraft, setNoteDraft] = useState("");
   const [noteSavedId, setNoteSavedId] = useState<string | null>(null);
   const [askBlockId, setAskBlockId] = useState<string | null>(null);
+  const [askError,setAskError]=useState(false);
   const [askDraft, setAskDraft] = useState("");
   const [askLoading, setAskLoading] = useState(false);
   const [askResult, setAskResult] = useState<AskAkshuResponse | null>(null);
@@ -361,6 +368,26 @@ export function ReflowView({
     setDrawerTab("translate");
   };
 
+  const jumpedToTool = useRef(false);
+  const launched = useRef(false);
+  useEffect(() => {
+    if (!initialTool || launched.current || !blocks.length) return;
+    launched.current = true;
+    const target =
+      initialTool === "simulate"
+        ? blocks.find((b) => b.type === "equation" || b.type === "figure")
+        : (blocks.find((b) => b.type === "paragraph") ?? blocks[0]);
+    if (!target) return;
+    if (initialTool === "translate") openTranslate(target, target.text);
+    if (initialTool === "ask" || initialTool === "simulate") {
+      setActiveBlockId(target.block_id);
+      if (initialTool === "ask") {
+        setSelectionBarBlockId(target.block_id);
+        setAskBlockId(target.block_id);
+      } else setSimulateBlockId(target.block_id);
+    }
+  }, [initialTool, blocks, setActiveBlockId]);
+
   const handleHighlightPick = (blk: ContentBlock, swatchId: HighlightId) => {
     setBlockHighlights((prev) => {
       if (prev[blk.block_id] === swatchId) {
@@ -396,6 +423,7 @@ export function ReflowView({
   const handleSubmitAsk = async (blk: ContentBlock) => {
     const q = askDraft.trim() || `Explain this passage simply: ${(selectedSnippet || blk.text).slice(0, 140)}`;
     setAskLoading(true);
+    setAskError(false);
     setAskResult(null);
     try {
       const res = await askAkshuQuestion({
@@ -408,6 +436,8 @@ export function ReflowView({
         codeMix: false,
       });
       setAskResult(res);
+    } catch {
+      setAskError(true);
     } finally {
       setAskLoading(false);
     }
@@ -467,6 +497,90 @@ export function ReflowView({
     );
   };
 
+  useEffect(() => {
+    setAskResult(null);
+    setAskDraft("");
+    setAskError(false);
+  }, [askBlockId]);
+  const askedBlock = blocks.find((b) => b.block_id === askBlockId);
+  const renderAsk = (blk: ContentBlock) => (
+    <View
+      style={{
+        backgroundColor: surfaceBg,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: border,
+        padding: 12,
+        gap: 8,
+      }}
+    >
+      <View className="flex-row items-center justify-between">
+        <View className="flex-row items-center gap-2">
+          <Art sheet="stories" rect={featureArt[2]} width={78} />
+          <Text style={{ fontFamily: sansFont, fontSize: 17, fontWeight: "700", color: ink }}>Ask Akshu</Text>
+        </View>
+        <Pressable onPress={() => setAskBlockId(null)} accessibilityLabel="Close Ask Akshu">
+          <CloseIcon size={13} color={muted} />
+        </Pressable>
+      </View>
+      <Text numberOfLines={4} style={{ color: muted, fontFamily: bodyFont, fontSize: 15, lineHeight: 21 }}>
+        {blk.text}
+      </Text>
+      {["Explain this passage simply", "What is the main idea?", "Give me an example"].map((prompt) => (
+        <Pressable
+          key={prompt}
+          accessibilityRole="button"
+          onPress={() => setAskDraft(prompt)}
+          style={{ padding: 10, borderRadius: 10, borderWidth: 1, borderColor: border }}
+        >
+          <Text style={{ color: ink, fontSize: 13 }}>{prompt} ›</Text>
+        </Pressable>
+      ))}
+      <View className="flex-row items-center gap-2">
+        <TextInput
+          value={askDraft}
+          onChangeText={setAskDraft}
+          placeholder="Ask about this passage…"
+          placeholderTextColor={muted}
+          onSubmitEditing={() => void handleSubmitAsk(blk)}
+          style={{
+            flex: 1,
+            fontFamily: sansFont,
+            fontSize: 13,
+            color: ink,
+            backgroundColor: cardBg,
+            borderRadius: 8,
+            paddingHorizontal: 10,
+            paddingVertical: 7,
+            borderWidth: 1,
+            borderColor: border,
+          }}
+        />
+        <Pressable
+          disabled={askLoading}
+          onPress={() => void handleSubmitAsk(blk)}
+          style={{
+            paddingHorizontal: 12,
+            paddingVertical: 7,
+            borderRadius: 999,
+            backgroundColor: colors.terracotta,
+            opacity: askLoading ? 0.6 : 1,
+          }}
+        >
+          <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.surface }}>
+            {askLoading ? "…" : "Ask"}
+          </Text>
+        </Pressable>
+      </View>
+      {askError && <Text style={{ color: colors.terracotta }}>Couldn’t reach Akshu. Try again.</Text>}
+      {askResult && (
+        <Text style={{ fontFamily: bodyFont, fontSize: 13.5, lineHeight: 20, color: ink }}>
+          {askResult.answer_text}
+        </Text>
+      )}
+    </View>
+  );
+
   return (
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: pageBg }}>
       <ScrollView
@@ -496,15 +610,10 @@ export function ReflowView({
             )}
             <Text
               style={{
-                fontFamily: sansFont,
-                fontSize: 11,
-                fontWeight: "700",
-                color: isNight ? colors.gold : colors.forest,
-                letterSpacing: 1.0,
-                textTransform: "uppercase",
+                fontFamily: bodyFont, fontStyle:"italic",fontSize:16,color:ink,
               }}
             >
-              {sourceLanguage === "sa" ? "Sanskrit Edition" : "Chapter 1"}
+              {sourceLanguage === "sa" ? "Sanskrit Edition" : `Chapter ${(blocks[0]?.chapter_index??0)+1}`}
             </Text>
             <Text
               style={{
@@ -551,6 +660,10 @@ export function ReflowView({
                 onLayout={(e) => {
                   const yPos = e.nativeEvent.layout.y;
                   blockOffsets.current[blk.block_id] = yPos;
+                  if (initialTool && !jumpedToTool.current && simulateBlockId === blk.block_id) {
+                    jumpedToTool.current = true;
+                    scrollRef.current?.scrollTo({ y: Math.max(0, yPos - 24), animated: false });
+                  }
                   if (
                     preferActiveBlockOnMount &&
                     !didJumpToCitedRef.current &&
@@ -828,7 +941,7 @@ export function ReflowView({
                         </Text>
                       </Pressable>
                     </ScrollView>
-                    <View className="flex-row items-center justify-center">
+                    <View className="flex-row flex-wrap items-center justify-center gap-2">
                       <Pressable
                         onPress={(e) => {
                           e.stopPropagation();
@@ -861,8 +974,59 @@ export function ReflowView({
                           Decode Symbols
                         </Text>
                       </Pressable>
+
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Simulate equation ${blk.block_id}`}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          skipAutoScrollRef.current = true;
+                          handleSelectBlock(blk, idx, true);
+                          setSimulateBlockId((cur) => (cur === blk.block_id ? null : blk.block_id));
+                        }}
+                        className="flex-row items-center gap-1.5"
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 5,
+                          borderRadius: 999,
+                          backgroundColor: simulateBlockId === blk.block_id ? colors.forest : colors.sageWash,
+                          borderWidth: 1,
+                          borderColor: colors.forest,
+                        }}
+                      >
+                        <SparkleIcon
+                          size={12}
+                          color={simulateBlockId === blk.block_id ? colors.gold : colors.forest}
+                        />
+                        <Text
+                          style={{
+                            fontFamily: sansFont,
+                            fontSize: 11,
+                            fontWeight: "700",
+                            color: simulateBlockId === blk.block_id ? "#FFFDF8" : colors.forest,
+                          }}
+                        >
+                          Simulate
+                        </Text>
+                      </Pressable>
                     </View>
                   </Pressable>
+                )}
+
+                {blk.type === "equation" && simulateBlockId === blk.block_id && (initialTool==="simulate" && documentId==="sample_attention" ?
+                  <RetentionDemo night={isNight} close={()=>setSimulateBlockId(null)}/> :
+                  <SimulationCard
+                    documentId={documentId}
+                    blockId={blk.block_id}
+                    isNight={isNight}
+                    onBeforeExpand={() => {
+                      skipAutoScrollRef.current = true;
+                    }}
+                    onClose={() => {
+                      skipAutoScrollRef.current = true;
+                      setSimulateBlockId(null);
+                    }}
+                  />
                 )}
 
                 {blk.type === "table" && (
@@ -939,7 +1103,58 @@ export function ReflowView({
                     <Text style={{ fontFamily: sansFont, fontSize: 12, color: muted }}>
                       {blk.text}
                     </Text>
+                    <View className="flex-row items-center justify-center">
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Simulate figure ${blk.block_id}`}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          skipAutoScrollRef.current = true;
+                          handleSelectBlock(blk, idx, true);
+                          setSimulateBlockId((cur) => (cur === blk.block_id ? null : blk.block_id));
+                        }}
+                        className="flex-row items-center gap-1.5"
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 5,
+                          borderRadius: 999,
+                          backgroundColor: simulateBlockId === blk.block_id ? colors.forest : colors.sageWash,
+                          borderWidth: 1,
+                          borderColor: colors.forest,
+                        }}
+                      >
+                        <SparkleIcon
+                          size={12}
+                          color={simulateBlockId === blk.block_id ? colors.gold : colors.forest}
+                        />
+                        <Text
+                          style={{
+                            fontFamily: sansFont,
+                            fontSize: 11,
+                            fontWeight: "700",
+                            color: simulateBlockId === blk.block_id ? "#FFFDF8" : colors.forest,
+                          }}
+                        >
+                          Simulate
+                        </Text>
+                      </Pressable>
+                    </View>
                   </Pressable>
+                )}
+
+                {blk.type === "figure" && simulateBlockId === blk.block_id && (
+                  <SimulationCard
+                    documentId={documentId}
+                    blockId={blk.block_id}
+                    isNight={isNight}
+                    onBeforeExpand={() => {
+                      skipAutoScrollRef.current = true;
+                    }}
+                    onClose={() => {
+                      skipAutoScrollRef.current = true;
+                      setSimulateBlockId(null);
+                    }}
+                  />
                 )}
 
                 {/* Original / Translated / Side-by-side pill toggle when a passage is flipped */}
@@ -1064,78 +1279,7 @@ export function ReflowView({
                 )}
 
                 {/* Inline Ask Akshu drawer */}
-                {askBlockId === blk.block_id && (
-                  <View
-                    style={{
-                      backgroundColor: surfaceBg,
-                      borderRadius: 12,
-                      borderWidth: 1,
-                      borderColor: border,
-                      padding: 12,
-                      gap: 8,
-                    }}
-                  >
-                    <View className="flex-row items-center justify-between">
-                      <View className="flex-row items-center gap-2">
-                        <Image
-                          source={STORYBOOK_ASSETS.akshuBear}
-                          style={[{ width: 32, height: 32, borderRadius: 16 }, isNight ? {} : (paperBlendStyle as object)]}
-                          resizeMode="contain"
-                        />
-                        <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: isNight ? colors.gold : colors.forest }}>
-                          Ask Akshu · {blk.block_id}
-                        </Text>
-                        <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: colors.sageWash }}>
-                          <Text style={{ fontFamily: sansFont, fontSize: 9.5, fontWeight: "700", color: colors.forest }}>● Live</Text>
-                        </View>
-                      </View>
-                      <Pressable onPress={() => setAskBlockId(null)} accessibilityLabel="Close Ask Akshu">
-                        <CloseIcon size={13} color={muted} />
-                      </Pressable>
-                    </View>
-                    <View className="flex-row items-center gap-2">
-                      <TextInput
-                        value={askDraft}
-                        onChangeText={setAskDraft}
-                        placeholder="Ask about this passage…"
-                        placeholderTextColor={muted}
-                        onSubmitEditing={() => void handleSubmitAsk(blk)}
-                        style={{
-                          flex: 1,
-                          fontFamily: sansFont,
-                          fontSize: 13,
-                          color: ink,
-                          backgroundColor: cardBg,
-                          borderRadius: 8,
-                          paddingHorizontal: 10,
-                          paddingVertical: 7,
-                          borderWidth: 1,
-                          borderColor: border,
-                        }}
-                      />
-                      <Pressable
-                        disabled={askLoading}
-                        onPress={() => void handleSubmitAsk(blk)}
-                        style={{
-                          paddingHorizontal: 12,
-                          paddingVertical: 7,
-                          borderRadius: 999,
-                          backgroundColor: colors.terracotta,
-                          opacity: askLoading ? 0.6 : 1,
-                        }}
-                      >
-                        <Text style={{ fontFamily: sansFont, fontSize: 12, fontWeight: "700", color: colors.surface }}>
-                          {askLoading ? "…" : "Ask"}
-                        </Text>
-                      </Pressable>
-                    </View>
-                    {askResult && (
-                      <Text style={{ fontFamily: bodyFont, fontSize: 13.5, lineHeight: 20, color: ink }}>
-                        {askResult.answer_text}
-                      </Text>
-                    )}
-                  </View>
-                )}
+                {!isWide && askBlockId === blk.block_id && renderAsk(blk)}
 
                 {/* Inline translation popover on mobile */}
                 {!isWide && translateTarget?.blockId === blk.block_id && (
@@ -1201,7 +1345,11 @@ export function ReflowView({
       </ScrollView>
 
       {/* Web / Tablet Right-Side Inspector Drawer (split screen for Original Page Peek or Translations) */}
-      {drawerVisible && (
+      {isWide && askedBlock ? (
+        <ScrollView style={{width:Math.min(380,width*.4),flexGrow:0,backgroundColor:surfaceBg,borderLeftWidth:1,borderColor:border}} contentContainerStyle={{padding:12}}>
+          {renderAsk(askedBlock)}
+        </ScrollView>
+      ) : drawerVisible && (
         <View
           style={{
             width: 360,
@@ -1367,18 +1515,18 @@ export function ReflowView({
           onPress={() => onSearchOpenChange?.(false)}
           style={{
             flex: 1,
-            backgroundColor: "rgba(17,17,16,0.52)",
+            backgroundColor: isWide ? "rgba(17,17,16,0.06)" : "rgba(17,17,16,0.45)",
             paddingTop: 64,
             paddingHorizontal: 16,
-            alignItems: "center",
+            alignItems: isWide ? "flex-end" : "center",
           }}
         >
           <Pressable
             onPress={() => undefined}
             style={{
               width: "100%",
-              maxWidth: 540,
-              maxHeight: "75%",
+              maxWidth: isWide ? 390 : 540,
+              maxHeight: "82%",
               backgroundColor: surfaceBg,
               borderRadius: 20,
               borderWidth: 1,
@@ -1388,6 +1536,7 @@ export function ReflowView({
             }}
           >
             <View className="flex-row items-center gap-2">
+              <Text style={{fontFamily:sansFont,fontSize:20,fontWeight:"700",color:ink}}>Search</Text>
               <SearchIcon size={16} color={muted} />
               <TextInput
                 value={searchQuery}
@@ -1414,9 +1563,13 @@ export function ReflowView({
             </View>
             <ScrollView contentContainerStyle={{ gap: 8 }}>
               {searchMatches.length === 0 ? (
-                <Text style={{ fontFamily: sansFont, fontSize: 13, color: muted, paddingVertical: 12 }}>
-                  No passages match "{searchQuery}".
-                </Text>
+                <View style={{alignItems:"center",gap:12}}>
+                  <Spot name="search" width={130}/>
+                  <Text style={{fontFamily:bodyFont,fontSize:20,fontWeight:"700",color:ink}}>No results</Text>
+                  <Pressable onPress={()=>setSearchQuery("")} accessibilityRole="button" style={{padding:12,borderRadius:22,backgroundColor:colors.forest}}>
+                    <Text style={{color:"white",fontWeight:"600"}}>Clear search</Text>
+                  </Pressable>
+                </View>
               ) : (
                 searchMatches.map((blk) => (
                   <Pressable
@@ -1435,10 +1588,10 @@ export function ReflowView({
                     }}
                   >
                     <Text style={{ fontFamily: sansFont, fontSize: 10, fontWeight: "700", color: isNight ? colors.gold : colors.teal }}>
-                      {blk.type.toUpperCase()} · p.{blk.page_number} · {blk.block_id}
+                      Chapter {blk.chapter_index+1} · Page {blk.page_number}
                     </Text>
                     <Text numberOfLines={2} style={{ fontFamily: bodyFont, fontSize: 13.5, color: ink }}>
-                      {blk.text}
+                      {searchQuery.trim()?searchExcerpt(blk.text,searchQuery.trim()):blk.text}
                     </Text>
                   </Pressable>
                 ))
@@ -1452,4 +1605,10 @@ export function ReflowView({
       <MilestoneSheet milestone={milestone} onClose={() => setMilestone(null)} />
     </View>
   );
+}
+
+function searchExcerpt(text:string,query:string){
+  const i=text.toLowerCase().indexOf(query.toLowerCase());
+  if(i<0)return text;
+  return <>{i>42?"…":""}{text.slice(Math.max(0,i-42),i)}<Text style={{backgroundColor:colors.honeyHighlight,color:colors.ink}}>{text.slice(i,i+query.length)}</Text>{text.slice(i+query.length)}</>
 }

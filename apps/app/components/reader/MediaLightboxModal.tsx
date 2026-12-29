@@ -1,7 +1,9 @@
+import { AccountImage } from "@/components/AccountImage";
+import { decodeFormulaSymbols } from "@/lib/formula";
 import { useEffect, useRef, useState } from "react";
 import type { ContentBlock } from "@akshara/schema";
 import { colors, fontFamilies } from "@akshara/tokens";
-import { Image, Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { useWindowDimensions, Image, Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import Svg, { Circle, Line, Rect } from "react-native-svg";
 import { CloseIcon, SparkleIcon } from "@/components/Icons";
 import { absoluteApiUrl } from "@/lib/api";
@@ -55,11 +57,7 @@ export function MediaTableGrid({
   const ink = isNight ? "#F2EFE9" : colors.ink;
 
   if (rows.length === 0) {
-    return (
-      <Text style={{ fontFamily: sansFont, fontSize: compact ? 12 : 14, color: ink }}>
-        {markdown}
-      </Text>
-    );
+    return <Text style={{ fontFamily: sansFont, fontSize: compact ? 12 : 14, color: ink }}>{markdown}</Text>;
   }
 
   const grid = (
@@ -112,11 +110,7 @@ export function MediaTableGrid({
   );
 
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      contentContainerStyle={{ flexGrow: 1 }}
-    >
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }}>
       {onPress ? (
         <Pressable onPress={onPress} style={{ flex: 1 }}>
           {grid}
@@ -128,11 +122,19 @@ export function MediaTableGrid({
   );
 }
 
-export function FigurePreviewArt({ block, width = 320, height = 160 }: { block: ContentBlock; width?: number; height?: number }) {
+export function FigurePreviewArt({
+  block,
+  width = 320,
+  height = 160,
+}: {
+  block: ContentBlock;
+  width?: number;
+  height?: number;
+}) {
   if (block.figure_url) {
     return (
-      <Image
-        source={{ uri: absoluteApiUrl(block.figure_url) }}
+      <AccountImage
+        path={absoluteApiUrl(block.figure_url)}
         style={{ width: "100%", maxWidth: width, height, borderRadius: 10, backgroundColor: colors.cardBg }}
         resizeMode="contain"
       />
@@ -152,7 +154,16 @@ export function FigurePreviewArt({ block, width = 320, height = 160 }: { block: 
       }}
     >
       <Svg width="100%" height={Math.min(140, height - 16)} viewBox="0 0 260 120">
-        <Rect x={10} y={14} width={240} height={92} rx={10} fill={colors.surface} stroke={colors.ink} strokeWidth={1.8} />
+        <Rect
+          x={10}
+          y={14}
+          width={240}
+          height={92}
+          rx={10}
+          fill={colors.surface}
+          stroke={colors.ink}
+          strokeWidth={1.8}
+        />
         <Rect x={28} y={32} width={88} height={14} rx={4} fill="#E4DDD0" />
         <Rect x={28} y={54} width={88} height={32} rx={6} fill={colors.teal} opacity={0.9} />
         <Rect x={132} y={32} width={96} height={10} rx={4} fill="#E4DDD0" />
@@ -165,11 +176,19 @@ export function FigurePreviewArt({ block, width = 320, height = 160 }: { block: 
   );
 }
 
-function MediaLightboxContent({ block, onClose, onDecodeEquation }: {
+function MediaLightboxContent({
+  block,
+  onClose,
+  onDecodeEquation,
+}: {
   block: ContentBlock;
   onClose: () => void;
   onDecodeEquation?: (block: ContentBlock) => void;
 }) {
+  const { width } = useWindowDimensions();
+  const equation = block.type === "equation";
+  const symbols = equation ? decodeFormulaSymbols(block.text, "") : [];
+  const side = equation && width >= 850;
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const dragStart = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
@@ -191,7 +210,7 @@ function MediaLightboxContent({ block, onClose, onDecodeEquation }: {
   });
 
   const setZoomClamped = (next: number) => {
-    const clamped = Math.max(1, Math.min(3, Math.round(next * 10) / 10));
+    const clamped = Math.max(1, Math.min(3, Math.round(next * 100) / 100));
     setZoom(clamped);
     if (clamped === 1) setPan({ x: 0, y: 0 });
   };
@@ -226,15 +245,14 @@ function MediaLightboxContent({ block, onClose, onDecodeEquation }: {
   const contentCard = (
     <View
       style={{
-        transform: Platform.OS === "web"
-          ? [{ translateX: pan.x }, { translateY: pan.y }, { scale: zoom }]
-          : [{ scale: zoom }],
-        backgroundColor: "#1A1A18",
+        transform:
+          Platform.OS === "web" ? [{ translateX: pan.x }, { translateY: pan.y }, { scale: zoom }] : [{ scale: zoom }],
+        backgroundColor: equation ? colors.surface : "#1A1A18",
         borderRadius: 16,
         padding: block.type === "equation" ? 22 : 16,
         maxWidth: block.type === "equation" ? 560 : 680,
         borderWidth: 1,
-        borderColor: "#3A3A34",
+        borderColor: equation ? colors.borderSoft : "#3A3A34",
         gap: 12,
       }}
     >
@@ -245,17 +263,18 @@ function MediaLightboxContent({ block, onClose, onDecodeEquation }: {
           <Text
             selectable
             style={{
-              fontFamily: monoFont,
-              fontSize: 18,
+              fontFamily: "serif",
+              fontStyle: "italic",
+              fontSize: 22,
               lineHeight: 28,
               fontWeight: "700",
-              color: "#F2EFE9",
+              color: colors.ink,
               textAlign: "center",
             }}
           >
             {block.text}
           </Text>
-          <Text style={{ fontFamily: sansFont, fontSize: 11.5, color: "#B2ADA2" }}>
+          <Text style={{ fontFamily: sansFont, fontSize: 11.5, color: colors.mutedInk }}>
             Page {block.page_number} · {block.block_id}
           </Text>
         </View>
@@ -263,118 +282,212 @@ function MediaLightboxContent({ block, onClose, onDecodeEquation }: {
         <FigurePreviewArt block={block} width={480} height={240} />
       )}
       {block.type === "figure" && (
-        <Text style={{ fontFamily: sansFont, fontSize: 13, color: "#F2EFE9" }}>
-          {block.text}
-        </Text>
+        <Text style={{ fontFamily: sansFont, fontSize: 13, color: "#F2EFE9" }}>{block.text}</Text>
       )}
     </View>
   );
 
   return (
-    <Modal visible transparent={false} animationType="none" onRequestClose={handleClose}>
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: "#111110",
-          paddingTop: Platform.OS === "web" ? 20 : 48,
-          paddingBottom: 24,
-          paddingHorizontal: 16,
-          gap: 14,
-        }}
-      >
-        <View className="flex-row flex-wrap items-center justify-between gap-2" style={{ borderBottomWidth: 1, borderBottomColor: "#292925", paddingBottom: 12 }}>
-          <View style={{ gap: 2 }}>
-            <Text style={{ fontFamily: sansFont, fontSize: 11, fontWeight: "700", color: colors.gold, letterSpacing: 1 }}>
-              {block.type.toUpperCase()} · {block.block_id}
-            </Text>
-            <Text numberOfLines={1} style={{ fontFamily: sansFont, fontSize: 13, fontWeight: "600", color: "#F2EFE9" }}>
-              Zoom: {zoom.toFixed(1)}×{Platform.OS === "web" && zoom > 1 ? " · Drag to pan" : ""}
-            </Text>
-          </View>
-          <View className="flex-row items-center gap-1.5">
-            {block.type === "equation" && onDecodeEquation && (
-              <Pressable
-                onPress={() => onDecodeEquation(block)}
-                accessibilityRole="button"
-                accessibilityLabel="Decode formula symbols"
-                className="flex-row items-center gap-1"
+    <Modal visible transparent={side} animationType="fade" onRequestClose={handleClose}>
+      <View style={{ flex: 1, flexDirection: "row" }}>
+        {side && (
+          <Pressable
+            accessibilityLabel="Return to page"
+            onPress={handleClose}
+            style={{ flex: 1, backgroundColor: "rgba(0,0,0,.05)" }}
+          />
+        )}
+        <View
+          style={{
+            flex: side ? undefined : 1,
+            width: side ? 420 : undefined,
+            borderLeftWidth: side ? 1 : 0,
+            borderColor: colors.borderSoft,
+            backgroundColor: equation ? colors.parchment : "#111110",
+            paddingTop: Platform.OS === "web" ? 20 : 48,
+            paddingBottom: 24,
+            paddingHorizontal: 16,
+            gap: 14,
+          }}
+        >
+          <View
+            className="flex-row flex-wrap items-center justify-between gap-2"
+            style={{
+              borderBottomWidth: 1,
+              borderBottomColor: equation ? colors.borderSoft : "#292925",
+              paddingBottom: 12,
+            }}
+          >
+            <View style={{ gap: 2 }}>
+              <Text
                 style={{
-                  paddingHorizontal: 10,
-                  paddingVertical: 6,
-                  borderRadius: 999,
-                  backgroundColor: colors.terracotta,
+                  fontFamily: sansFont,
+                  fontSize: 11,
+                  fontWeight: "700",
+                  color: equation ? colors.forest : colors.gold,
+                  letterSpacing: 1,
                 }}
               >
-                <SparkleIcon size={12} color={colors.surface} />
-                <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "700", color: colors.surface }}>
-                  Decode
-                </Text>
-              </Pressable>
-            )}
-            {[1, 1.5, 2, 3].map((level) => (
-              <Pressable
-                key={level}
-                onPress={() => setZoomClamped(level)}
-                accessibilityRole="button"
-                accessibilityLabel={`Zoom ${level}x`}
+                {block.type.toUpperCase()} · {block.block_id}
+              </Text>
+              <Text
+                numberOfLines={1}
                 style={{
-                  paddingHorizontal: 9,
-                  paddingVertical: 6,
-                  borderRadius: 999,
-                  backgroundColor: Math.abs(zoom - level) < 0.05 ? colors.teal : "#242421",
+                  fontFamily: sansFont,
+                  fontSize: 13,
+                  fontWeight: "600",
+                  color: equation ? colors.ink : "#F2EFE9",
+                }}
+              >
+                Zoom {Math.round(zoom * 100)}%{Platform.OS === "web" && zoom > 1 ? " · Drag to pan" : ""}
+              </Text>
+            </View>
+            <View className="flex-row flex-wrap items-center gap-1.5">
+              {block.type === "equation" && onDecodeEquation && (
+                <Pressable
+                  onPress={() => onDecodeEquation(block)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Decode formula symbols"
+                  className="flex-row items-center gap-1"
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                    borderRadius: 999,
+                    backgroundColor: colors.forest,
+                  }}
+                >
+                  <SparkleIcon size={12} color={colors.surface} />
+                  <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "700", color: colors.surface }}>
+                    Decode
+                  </Text>
+                </Pressable>
+              )}
+              {!equation &&
+                [1, 1.5, 2, 3].map((level) => (
+                  <Pressable
+                    key={level}
+                    onPress={() => setZoomClamped(level)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Zoom ${level}x`}
+                    style={{
+                      paddingHorizontal: 9,
+                      paddingVertical: 6,
+                      borderRadius: 999,
+                      backgroundColor: Math.abs(zoom - level) < 0.05 ? colors.teal : "#242421",
+                      borderWidth: 1,
+                      borderColor: Math.abs(zoom - level) < 0.05 ? colors.teal : "#3F3D36",
+                    }}
+                  >
+                    <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "700", color: "#F2EFE9" }}>
+                      {level}×
+                    </Text>
+                  </Pressable>
+                ))}
+              <Pressable
+                onPress={handleClose}
+                accessibilityRole="button"
+                accessibilityLabel="Close zoom view"
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 17,
+                  backgroundColor: "#242421",
                   borderWidth: 1,
-                  borderColor: Math.abs(zoom - level) < 0.05 ? colors.teal : "#3F3D36",
+                  borderColor: "#3F3D36",
+                  alignItems: "center",
+                  justifyContent: "center",
                 }}
               >
-                <Text style={{ fontFamily: sansFont, fontSize: 11.5, fontWeight: "700", color: "#F2EFE9" }}>
-                  {level}×
-                </Text>
+                <CloseIcon size={16} color="#F2EFE9" />
               </Pressable>
-            ))}
-            <Pressable
-              onPress={handleClose}
-              accessibilityRole="button"
-              accessibilityLabel="Close zoom view"
+            </View>
+          </View>
+
+          {Platform.OS === "web" ? (
+            <View
+              {...webPanProps}
               style={{
-                width: 34,
-                height: 34,
-                borderRadius: 17,
-                backgroundColor: "#242421",
-                borderWidth: 1,
-                borderColor: "#3F3D36",
+                flex: 1,
+                overflow: "hidden",
                 alignItems: "center",
                 justifyContent: "center",
               }}
             >
-              <CloseIcon size={16} color="#F2EFE9" />
-            </Pressable>
-          </View>
-        </View>
-
-        {Platform.OS === "web" ? (
-          <View
-            {...webPanProps}
-            style={{
-              flex: 1,
-              overflow: "hidden",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            {contentCard}
-          </View>
-        ) : (
-          <ScrollView
-            style={{ flex: 1 }}
-            maximumZoomScale={4}
-            minimumZoomScale={1}
-            contentContainerStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center" }}
-          >
-            <ScrollView horizontal contentContainerStyle={{ alignItems: "center", justifyContent: "center" }}>
               {contentCard}
+            </View>
+          ) : (
+            <ScrollView
+              style={{ flex: 1 }}
+              maximumZoomScale={4}
+              minimumZoomScale={1}
+              contentContainerStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center" }}
+            >
+              <ScrollView horizontal contentContainerStyle={{ alignItems: "center", justifyContent: "center" }}>
+                {contentCard}
+              </ScrollView>
             </ScrollView>
-          </ScrollView>
-        )}
+          )}
+          {equation && (
+            <ScrollView style={{ maxHeight: "42%" }} contentContainerStyle={{ gap: 10 }}>
+              <Text style={{ fontFamily: sansFont, color: colors.forest, fontWeight: "700", fontSize: 16 }}>
+                Symbol definitions
+              </Text>
+              {symbols.map(({ symbol, meaning }) => (
+                <View
+                  key={symbol}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    borderBottomWidth: 1,
+                    borderColor: colors.borderSoft,
+                    paddingVertical: 10,
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      width: 64,
+                      textAlign: "center",
+                      fontSize: 19,
+                      fontFamily: "serif",
+                      fontStyle: "italic",
+                      color: colors.ink,
+                    }}
+                  >
+                    {symbol}
+                  </Text>
+                  <Text style={{ flex: 1, fontFamily: sansFont, fontSize: 14, lineHeight: 20, color: colors.ink }}>
+                    {meaning}
+                  </Text>
+                </View>
+              ))}
+            </ScrollView>
+          )}
+          {equation && (
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 18 }}>
+              {[-0.25, 0.25, 0].map((delta) => (
+                <Pressable
+                  key={delta}
+                  accessibilityRole="button"
+                  accessibilityLabel={delta === 0 ? "Reset zoom" : delta > 0 ? "Zoom in" : "Zoom out"}
+                  onPress={() => setZoomClamped(delta === 0 ? 1 : zoom + delta)}
+                  style={{
+                    paddingHorizontal: 18,
+                    paddingVertical: 9,
+                    borderWidth: 1,
+                    borderRadius: 18,
+                    borderColor: colors.borderSoft,
+                  }}
+                >
+                  <Text style={{ color: colors.forest, fontSize: 16 }}>
+                    {delta === 0 ? "Reset" : delta > 0 ? "+" : "−"}
+                  </Text>
+                </Pressable>
+              ))}
+              <Text style={{ color: colors.ink }}>{Math.round(zoom * 100)}%</Text>
+            </View>
+          )}
+        </View>
       </View>
     </Modal>
   );
@@ -383,11 +496,6 @@ function MediaLightboxContent({ block, onClose, onDecodeEquation }: {
 export function MediaLightboxModal({ block, onClose, onDecodeEquation }: MediaLightboxModalProps) {
   if (!block) return null;
   return (
-    <MediaLightboxContent
-      key={block.block_id}
-      block={block}
-      onClose={onClose}
-      onDecodeEquation={onDecodeEquation}
-    />
+    <MediaLightboxContent key={block.block_id} block={block} onClose={onClose} onDecodeEquation={onDecodeEquation} />
   );
 }

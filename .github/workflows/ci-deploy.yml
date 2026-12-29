@@ -15,6 +15,9 @@ concurrency:
   group: akshara-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  EXPO_PUBLIC_GOOGLE_CLIENT_ID: ${{ vars.AKSHARA_GOOGLE_CLIENT_ID }}
+
 jobs:
   test-js:
     name: JS/TS Checks & Expo Web Export
@@ -141,14 +144,28 @@ jobs:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}
           SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+          RUNTIME_KEY: ${{ secrets.AKSHARA_RUNTIME_KEY }}
+          RUNTIME_SECRET: ${{ secrets.AKSHARA_RUNTIME_SECRET }}
+          ACCOUNTS_TABLE: ${{ vars.AKSHARA_ACCOUNTS_TABLE }}
+          PRIVATE_BUCKET: ${{ vars.AKSHARA_PRIVATE_BUCKET }}
           AKSHARA_PROVIDER_MODE: ${{ vars.AKSHARA_PROVIDER_MODE }}
         run: |
           if [ -n "$LIGHTSAIL_SERVICE_NAME" ]; then
             aws lightsail get-container-services --region "$AWS_REGION" --service-name "$LIGHTSAIL_SERVICE_NAME" > /tmp/ls-svc.json
             python3 - << 'PY'
-          import json, os, subprocess
+          import json, os, subprocess, tempfile
           svc = json.load(open("/tmp/ls-svc.json"))["containerServices"][0]
           cur_env = dict((svc.get("currentDeployment") or {}).get("containers", {}).get("api", {}).get("environment") or {})
+          client_id = os.environ.get("EXPO_PUBLIC_GOOGLE_CLIENT_ID", "").strip()
+          if client_id:
+              if os.environ.get("RUNTIME_KEY") and os.environ.get("RUNTIME_SECRET"):
+                  cur_env.update(AWS_ACCESS_KEY_ID=os.environ["RUNTIME_KEY"], AWS_SECRET_ACCESS_KEY=os.environ["RUNTIME_SECRET"])
+              cur_env.update(AKSHARA_ACCOUNTS_TABLE=os.environ["ACCOUNTS_TABLE"], S3_BUCKET=os.environ["PRIVATE_BUCKET"], S3_REGION=os.environ["AWS_REGION"])
+              if not all(cur_env.get(k) for k in ("AKSHARA_ACCOUNTS_TABLE", "S3_BUCKET", "S3_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")):
+                  raise SystemExit("Configure the private database and storage before enabling Google sign-in")
+              cur_env.update(AKSHARA_GOOGLE_CLIENT_ID=client_id, ARTIFACT_BACKEND="s3", JOB_BACKEND="local")
+          elif cur_env.get("AKSHARA_GOOGLE_CLIENT_ID") or cur_env.get("AKSHARA_ACCOUNTS_TABLE"):
+              raise SystemExit("Missing AKSHARA_GOOGLE_CLIENT_ID GitHub variable for private deployment")
           cur_env.setdefault("PORT", "8000")
           cur_env.setdefault("AKSHARA_STORAGE_DIR", "/app/data")
           # 100% Sarvam AI stack defaults (single SARVAM_API_KEY powers every capability).
@@ -178,14 +195,18 @@ jobs:
 
           image = f"{os.environ['REGISTRY']}/{os.environ['ECR_REPOSITORY']}:{os.environ['IMAGE_TAG']}"
           containers = {"api": {"image": image, "ports": {"8000": "HTTP"}, "environment": cur_env}}
-          endpoint = {"containerName": "api", "containerPort": 8000, "healthCheck": {"healthyThreshold": 2, "unhealthyThreshold": 3, "timeoutSeconds": 5, "intervalSeconds": 10, "path": "/health", "successCodes": "200-299"}}
-          subprocess.check_call([
-              "aws", "lightsail", "create-container-service-deployment",
-              "--region", os.environ["AWS_REGION"],
-              "--service-name", os.environ["LIGHTSAIL_SERVICE_NAME"],
-              "--containers", json.dumps(containers),
-              "--public-endpoint", json.dumps(endpoint),
-          ])
+          endpoint = {"containerName": "api", "containerPort": 8000, "healthCheck": {"healthyThreshold": 2, "unhealthyThreshold": 3, "timeoutSeconds": 5, "intervalSeconds": 10, "path": "/ready" if client_id else "/health", "successCodes": "200-299"}}
+          request = {"serviceName": os.environ["LIGHTSAIL_SERVICE_NAME"], "containers": containers, "publicEndpoint": endpoint}
+          with tempfile.NamedTemporaryFile(mode="w", suffix=".json") as payload:
+              json.dump(request, payload)
+              payload.flush()
+              result = subprocess.run([
+                  "aws", "lightsail", "create-container-service-deployment",
+                  "--region", os.environ["AWS_REGION"], "--cli-input-json", "file://" + payload.name,
+                  "--query", "containerService.state",
+              ], text=True, capture_output=True)
+          if result.returncode:
+              raise SystemExit("Lightsail rejected deployment. Check permissions and service configuration.")
           print(f"Lightsail rollout started: mode={cur_env['AKSHARA_PROVIDER_MODE']} image_provider={cur_env['IMAGE_PROVIDER']} sarvam_set={bool(cur_env.get('SARVAM_API_KEY'))}")
           PY
             for i in $(seq 1 36); do
@@ -197,6 +218,8 @@ jobs:
               fi
               sleep 10
             done
+            IMAGE=$(aws lightsail get-container-services --region "$AWS_REGION" --service-name "$LIGHTSAIL_SERVICE_NAME" --query 'containerServices[0].currentDeployment.containers.api.image' --output text)
+            test "$IMAGE" = "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
           elif [ -n "$APP_RUNNER_SERVICE_ARN" ]; then
             aws apprunner start-deployment --service-arn "$APP_RUNNER_SERVICE_ARN"
           elif [ -n "$ECS_CLUSTER" ] && [ -n "$ECS_SERVICE" ]; then
@@ -211,7 +234,10 @@ jobs:
           AKSHARA_PROVIDER_MODE: ${{ vars.AKSHARA_PROVIDER_MODE }}
         run: |
           pip install --quiet httpx pymupdf
-          if [ "$AKSHARA_PROVIDER_MODE" = "live" ]; then
+          if [ -n "$EXPO_PUBLIC_GOOGLE_CLIENT_ID" ]; then
+            curl --fail --silent --show-error "$API_PUBLIC_URL/ready"
+            test "$(curl -sS -o /dev/null -w '%{http_code}' "$API_PUBLIC_URL/v1/documents")" = 401
+          elif [ "$AKSHARA_PROVIDER_MODE" = "live" ]; then
             python apps/api/scripts/live_smoke.py --base-url "$API_PUBLIC_URL" --strict-live
           else
             python apps/api/scripts/live_smoke.py --base-url "$API_PUBLIC_URL"

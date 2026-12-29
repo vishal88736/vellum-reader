@@ -45,11 +45,11 @@ ALLOWED_AUDIO_MIME_PREFIXES: tuple[str, ...] = (
 
 
 def _get_store(request: Request) -> DocumentStore:
-    return request.app.state.document_store
+    return request.state.services.document_store
 
 
 def _get_voice(request: Request) -> VoicePipelineService:
-    return request.app.state.voice_pipeline
+    return request.state.services.voice_pipeline
 
 
 def _run_audio_job(
@@ -154,7 +154,7 @@ async def generate_chapter_audio(
         if payload.code_mix and payload.language.strip().lower().split("-")[0] in {"hi", "en"}
         else payload.language
     )
-    selected_tts = request.app.state.provider_registry.tts_router.select_provider(lang_key)
+    selected_tts = request.state.services.provider_registry.tts_router.select_provider(lang_key)
     if isinstance(selected_tts, SarvamProvider):
         try:
             resolve_bcp47(lang_key, TTS_BCP47, endpoint="Sarvam Bulbul v4 Flash TTS")
@@ -170,7 +170,7 @@ async def generate_chapter_audio(
         track = existing.track
         path = _get_voice(request).storage_dir / "documents" / document_id / "audio" / Path(track.audio_url).name
         if (not track.fallback_used and track.provider != "fallback-synth"
-                and path.name.endswith("_localized.wav") and request.app.state.artifacts.available(path)):
+                and path.name.endswith("_localized.wav") and request.state.services.artifacts.available(path)):
             return existing
 
     job, started = store.start_audio_job(
@@ -184,7 +184,7 @@ async def generate_chapter_audio(
     if not started:
         return job
 
-    await request.app.state.jobs.submit(background_tasks, "audio", {"document_id": document_id, "chapter_index": chapter_index, "mode": payload.mode, "language": payload.language, "code_mix": payload.code_mix})
+    await request.state.services.jobs.submit(background_tasks, "audio", {"document_id": document_id, "chapter_index": chapter_index, "mode": payload.mode, "language": payload.language, "code_mix": payload.code_mix})
     return job
 
 
@@ -201,6 +201,7 @@ async def get_chapter_audio(
     code_mix: Annotated[bool, Query()] = False,
 ) -> ChapterAudioJobResponse:
     store = _get_store(request)
+    store.ensure_sample(document_id)
     if store.get_document_summary(document_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
@@ -252,11 +253,11 @@ async def get_audio_file(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid audio filename.")
 
     audio_path = _get_voice(request).storage_dir / "documents" / document_id / "audio" / safe_name
-    if not request.app.state.artifacts.available(audio_path):
+    if not request.state.services.artifacts.available(audio_path):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audio file not found.")
 
     return await run_in_threadpool(
-        request.app.state.artifacts.response,
+        request.state.services.artifacts.response,
         audio_path,
         media_type="audio/wav",
         headers={"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=86400"},
@@ -271,6 +272,7 @@ async def transcribe_audio(
     language_hint: Annotated[str | None, Form()] = None,
 ) -> TranscribeAudioResponse:
     store = _get_store(request)
+    store.ensure_sample(document_id)
     if store.get_document_summary(document_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
@@ -291,7 +293,7 @@ async def transcribe_audio(
     safe_filename = Path(file.filename or f"clip{ext or '.wav'}").name
     resolved_ctype = ALLOWED_AUDIO_EXTS.get(ext, raw_ctype or "audio/wav")
 
-    registry = request.app.state.provider_registry
+    registry = request.state.services.provider_registry
     is_live = registry.settings.akshara_provider_mode == "live"
     stt_router = registry.stt_router
     selected = stt_router.select_provider(language_hint)
@@ -342,6 +344,7 @@ async def ask_akshu(
     payload: AskAkshuRequest,
 ) -> AskAkshuResponse:
     store = _get_store(request)
+    store.ensure_sample(document_id)
     doc = store.get_document_summary(document_id)
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")

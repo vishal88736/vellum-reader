@@ -5,7 +5,7 @@ import { colors, fontFamilies, lineHeights } from "@akshara/tokens";
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { FallbackChip } from "@/components/FallbackChip";
 import { CloseIcon, SparkleIcon } from "@/components/Icons";
-import { decodeFormulaBlock, isSampleDocument } from "@/lib/api";
+import { decodeFormulaBlock } from "@/lib/api";
 import { decodeFormulaSymbols } from "@/lib/formula";
 import { useIsOffline } from "@/services/offlineCache";
 
@@ -70,7 +70,7 @@ export function DecodeFormulaSheet({
       setLoading(false);
     };
 
-    if (isOffline || isSampleDocument(documentId) || !blockId) {
+    if (isOffline || !blockId) {
       localFallback(false);
       return;
     }

@@ -1,3 +1,4 @@
+import { AccountImage } from "@/components/AccountImage";
 import { useEffect, useState } from "react";
 import type { ContentBlock, PagePreviewResponse } from "@akshara/schema";
 import { colors, fontFamilies } from "@akshara/tokens";
@@ -141,8 +142,8 @@ export function OriginalPagePeek({
             }}
           >
             {preview?.image_url ? (
-              <Image
-                source={{ uri: absoluteApiUrl(preview.image_url) }}
+              <AccountImage
+                path={absoluteApiUrl(preview.image_url)}
                 style={{ width: "100%", height: "100%" }}
                 resizeMode="stretch"
               />

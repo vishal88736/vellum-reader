@@ -31,6 +31,13 @@
       "env": {
         "EXPO_PUBLIC_API_URL": "https://api.akshara.app"
       }
+    },
+    "private": {
+      "extends": "preview",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://akshara-api.0f708w6pcrs7c.ap-south-1.cs.amazonlightsail.com",
+        "EXPO_PUBLIC_GOOGLE_CLIENT_ID": "675528045422-073ngjggs1ieb7erabomomb58bfo8e7t.apps.googleusercontent.com"
+      }
     }
   },
   "submit": {
