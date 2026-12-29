@@ -1,12 +1,41 @@
 # Akshara · अक्षरा
 
-**Read a paper in your language, ask it a question, and check the answer on the original page.**
+**One document. Many ways to learn.**
 
-[Open Akshara](https://akshara-api.0f708w6pcrs7c.ap-south-1.cs.amazonlightsail.com/) · [Architecture](#architecture) · [Run locally](#run-locally) · [Private accounts](docs/private-accounts.md)
+[Open the live website](https://akshara-api.0f708w6pcrs7c.ap-south-1.cs.amazonlightsail.com/) · [Android APK build](https://expo.dev/accounts/vishal24102s-team/projects/akshara/builds/24ccd644-bdc2-45cb-a98d-77e395cc1ee7) · [Features](#features) · [Architecture](#architecture) · [Run locally](#run-locally)
 
 [![Akshara web reader with its illustrated reading garden and library navigation](docs/media/reader-home.jpg)](https://akshara-api.0f708w6pcrs7c.ap-south-1.cs.amazonlightsail.com/)
 
-A reader working through a technical paper might have the PDF, a translator, a chat window and a notebook open at once. Akshara keeps those tasks in one reader. Select a passage to translate it, ask **Akshu** about it, listen to the explanation or save a note. Open the citation to compare the answer with the text.
+Zoom in to read one column of a paper on your phone. Scroll sideways to finish the sentence. Copy it into a translation tool, switch back and try to find your place. A day later, how much of the explanation do you remember?
+
+Akshara fits the page to your screen. Read a passage in your language, ask **Akshu** about it and follow a citation back to the original. Revisit the same ideas as a two-host podcast, a research diagram, a story comic or a review card.
+
+## Where to use Akshara
+
+| Platform | Availability |
+| --- | --- |
+| [Web](https://akshara-api.0f708w6pcrs7c.ap-south-1.cs.amazonlightsail.com/) | Live on AWS Lightsail. Open on desktop or mobile and sign in with Google for your personal library. |
+| [Android](https://expo.dev/accounts/vishal24102s-team/projects/akshara/builds/24ccd644-bdc2-45cb-a98d-77e395cc1ee7) | Installable APK for internal testing. Open the Expo build page on Android to access the artifact. |
+| [iOS](https://expo.dev/accounts/vishal24102s-team/projects/akshara/builds/5af6ae02-1805-4af1-9f2c-934d4be2cf5f) | Simulator build for testing on a Mac. |
+
+The mobile builds use the [private Expo profile](apps/app/eas.json). Access to the build pages may require project permissions. Native Google sign-in requires platform-specific OAuth registration. See the [account setup and verification guide](docs/private-accounts.md).
+
+## Features
+
+| What you want to do | What Akshara provides |
+| --- | --- |
+| **Build a library** | Upload PDFs, EPUBs and scans, or drag files into the web library. Search titles, filter by category, switch layouts, remove books and save documents for offline reading. |
+| **Read without zooming** | Reflow text to fit the screen. Adjust font size, typeface, line height, column width and theme. Use Focus Beam to emphasize the active paragraph. |
+| **Find a source** | Browse the section outline, search across the document, compare the original PDF with reflowed text and revisit your reading position. |
+| **Translate in context** | Translate a passage or chapter, compare the source and translation, flip a passage in place and save a translation for later. |
+| **Ask Akshu** | Ask about a selected passage, use a suggested question, hear the answer and expand citations to open the supporting text. Voice input is available through the listening experience. |
+| **Listen** | Choose verbatim narration or a two-host explanatory podcast. Follow the transcript, change playback speed, skip forward or back and ask a follow-up question. |
+| **Study a research paper** | Inspect extracted tables, figures and equations. Decode individual symbols and change values in supported simulations. |
+| **See the main ideas** | Open research diagrams with source figures or full-color story panels. Switch between strip and grid layouts, zoom into a panel and inspect its source passages. |
+| **Remember and review** | Save highlights, notes, translations and vocabulary in **Marks**. Search saved items, practice spaced review cards and export filtered notes as Markdown. |
+| **Return to your work** | Google sign-in connects library records and reading progress to your account. Offline downloads stay on the device. |
+
+**Language coverage.** [The reader](apps/app/lib/languages.ts) offers 23 translation choices. [Bulbul speech](apps/api/providers/sarvam.py) has 11 distinct language locales for Bengali, English, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil and Telugu. Sanskrit playback uses Hindi pronunciation. Additional translation choices include Assamese, Bodo, Dogri, Kashmiri, Konkani, Maithili, Manipuri, Nepali, Santali, Sindhi and Urdu.
 
 ## Try it with a paper
 
@@ -28,19 +57,6 @@ Our walkthrough used *Auditable Remaining Useful Life Prediction Under Correlate
 | Translate the first sentence of the abstract | Compare the Hindi translation with the original English passage in the same view. |
 
 The error reduction measures the paper’s engine-life predictor under those simulated conditions. The walkthrough used a local web build and saved provider responses for repeatable playback.
-
-## Reading tools
-
-| Task | In Akshara |
-| --- | --- |
-| Read a PDF, EPUB or scan | Adjust type size, column width, spacing, focus and theme. Search across sections. |
-| Understand a passage | Ask by text or voice, listen to a response and follow its sources. |
-| Work through an equation | Inspect symbol definitions and explore supported formulas with interactive controls. |
-| Switch languages | Translate a passage or chapter, compare scripts and save translations for review. |
-| Listen and review | Follow narration or a podcast, bookmark passages and revisit highlights, notes and vocabulary in **Marks**. |
-| Explore visually | Compare research diagrams with their source figures or follow a story through color illustrations. |
-
-**Language coverage.** [The reader](apps/app/lib/languages.ts) offers 23 translation choices. [Bulbul speech](apps/api/providers/sarvam.py) has 11 distinct language locales for Bengali, English, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil and Telugu. Sanskrit playback uses Hindi pronunciation. Additional translation choices include Assamese, Bodo, Dogri, Kashmiri, Konkani, Maithili, Manipuri, Nepali, Santali, Sindhi and Urdu.
 
 ## Architecture
 
